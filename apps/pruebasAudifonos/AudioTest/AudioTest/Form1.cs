@@ -1,3 +1,4 @@
+
 using NAudio.Wave;
 using System.Diagnostics;
 using System.Text;
@@ -55,13 +56,16 @@ namespace AudioTest
             ["rs255"] = (new[] { "USB", "Óptico", "Analógico 3.5" }, true),
             ["rs275"] = (new[] { "USB", "Óptico", "Analógico 3.5" }, true),
         };
+
         private static readonly (string[] Base, bool HasHdmi) DefaultRsPlan =
             (new[] { "Óptico", "Analógico 3.5" }, true);
 
-        // ponytail: 1 min = la duracion que pidio el operador para la prueba de modos.
-        // Si hay que ampliarla, cambia este par de constantes y nada mas.
+        // Duracion de la prueba de modos de audio.
         private const int ModesTestSeconds = 60;
         private const int ModesPhaseSeconds = 30;
+
+        // Tiempo adicional para las conexiones Optica y Analogica.
+        private const int ExtraConnectionSeconds = 5;
 
         private int connectionIndex = 0;
         private int modesTestIndex = -1;
@@ -147,7 +151,31 @@ namespace AudioTest
             modesTestIndex = ConnectionFileSuffixes.Length - 1;
         }
 
-        private int ListenSeconds() => IsModesTest ? ModesTestSeconds : (quickVariant ? 7 : 15);
+        // Duracion de grabacion segun el tipo de conexion.
+        // Optico y Analogico reciben 5 segundos adicionales.
+        // USB y los demas modelos conservan su duracion original.
+        private int ListenSeconds()
+        {
+            if (IsModesTest)
+                return ModesTestSeconds;
+
+            int baseSeconds = quickVariant ? 7 : 15;
+
+            if (isRSModel &&
+                connectionIndex < ConnectionFileSuffixes.Length)
+            {
+                string connection = ConnectionFileSuffixes[connectionIndex];
+
+                bool needsExtraTime =
+                    string.Equals(connection, "Óptico", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(connection, "Analógico 3.5", StringComparison.OrdinalIgnoreCase);
+
+                if (needsExtraTime)
+                    return baseSeconds + ExtraConnectionSeconds;
+            }
+
+            return baseSeconds;
+        }
 
         private void btnCancel_Click(object sender, EventArgs e)
         {
@@ -218,6 +246,7 @@ namespace AudioTest
                 step = 3;
                 return;
             }
+
             if (step == 3)
             {
                 if (!isRSModel)
@@ -409,7 +438,7 @@ namespace AudioTest
                 catch (Exception ex)
                 {
                     // ponytail: don't leave hearingPass missing -> batch auto-retry loop
-                    label2.Text = "Error al reproducir grabaci\u00f3n: " + ex.Message;
+                    label2.Text = "Error al reproducir grabación: " + ex.Message;
                     // still allow Si/No so operator can decide
                 }
             }
@@ -479,11 +508,11 @@ namespace AudioTest
         }
 
         private void PlayAudio(
-    string path,
-    int outputDeviceIndex,
-    bool loop = false,
-    TimeSpan? startOffset = null
-)
+            string path,
+            int outputDeviceIndex,
+            bool loop = false,
+            TimeSpan? startOffset = null
+        )
         {
             StopAudio();
 
@@ -708,8 +737,6 @@ namespace AudioTest
             label.ForeColor = TextPrimary;
             label.Font = new Font("Segoe UI", 20F, FontStyle.Bold);
         }
-
-
 
         private void ApplyProfessionalLayout()
         {
