@@ -128,8 +128,7 @@ namespace BluetoothHeadphoneTest
             "HDR 175",
             "RS 120-W",
             "RS 195",
-            "RS 255",
-            "RS 275",
+            "RS 255 / RS 275",
             "IE 200 / 600 / 900",
         };
 
