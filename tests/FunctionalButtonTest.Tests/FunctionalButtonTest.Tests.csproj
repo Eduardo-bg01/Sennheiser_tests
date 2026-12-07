@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Pruebas de la lógica sin interfaz de BluetoothHeadphoneTest.
+       Enlaza solo archivos sin WinForms para que corra en cualquier SO. -->
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\apps\FunctionalButtonTest\TestSession.cs" Link="App\TestSession.cs" />
+    <Compile Include="..\..\apps\FunctionalButtonTest\Deviceprofile.cs" Link="App\Deviceprofile.cs" />
+    <Compile Include="..\..\apps\FunctionalButtonTest\Deviceprofileregistry.cs" Link="App\Deviceprofileregistry.cs" />
+    <Compile Include="..\..\apps\FunctionalButtonTest\BluetoothDetector.cs" Link="App\BluetoothDetector.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NAudio" Version="2.2.1" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+</Project>

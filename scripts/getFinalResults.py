@@ -7,6 +7,7 @@ import argparse
 import glob
 import json
 import os
+import sys
 from datetime import datetime, timezone
 
 # File patterns
@@ -85,6 +86,17 @@ def parse_bluetooth_results(filepath):
                     results[field] = tokens[0]
     return results
 
+def parse_mic_result(filepath):
+    """MicroTest writes 'Resultado : PASÓ | FALLÓ | No definido | N/A'."""
+    for line in read_text_file(filepath).splitlines():
+        if MIC_FIELD_RESULT in line and ":" in line:
+            value = line.split(":", 1)[1].strip().upper()
+            if value.startswith("PAS"):
+                return RESULT_PASS
+            if value == "N/A":
+                return "N/A"
+    return RESULT_FAIL
+
 def analyze_audio_levels(measurements):
     """Analyze audio measurements for balance and clipping."""
     results = {}
@@ -121,25 +133,27 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--some", action="store_true",
                         help="build-some variant: fill missing tests with N/A")
+    parser.add_argument("--require-levels", action="store_true",
+                        help="LevelTest ran for this model: missing results.json is a FAIL")
+    parser.add_argument("--require-mic", action="store_true",
+                        help="MicroTest ran: a missing report is a FAIL")
     args = parser.parse_args()
     missing = "N/A" if args.some else "SKIPPED"
 
     final_results = {}
-    
-    # Read serial number
+
+    # Sin serial no hay a quien registrar el resultado: detener (run.bat lo reporta).
     serialfile = first_match(FILE_PATTERN_SERIAL)
-    if serialfile:
-        final_results["serial"] = read_text_file(serialfile).strip()
-    else:
-        final_results["serial"] = missing if args.some else ""
-    
-    # Read audio distortion test
+    serial = read_text_file(serialfile).strip() if serialfile else ""
+    if not serial:
+        print("ERROR: serial.txt missing or empty", file=sys.stderr)
+        sys.exit(1)
+    final_results["serial"] = serial
+
+    # La prueba auditiva es obligatoria: sin resultado cuenta como FAIL.
     audiofile = first_match(FILE_PATTERN_AUDIO)
-    if audiofile:
-        audio_result = read_text_file(audiofile).strip()
-        final_results["distorsion"] = RESULT_PASS if audio_result == RESULT_TRUE else RESULT_FAIL
-    else:
-        final_results["distorsion"] = missing
+    audio_result = read_text_file(audiofile).strip() if audiofile else ""
+    final_results["distorsion"] = RESULT_PASS if audio_result == RESULT_TRUE else RESULT_FAIL
 
     # Dedicated failing subtest so an operator-rejected unit is visible in the XML
     # even if other fields end up N/A. converter.py flips the overall result on it.
@@ -164,6 +178,10 @@ def main():
         # LevelTest solo corre para HD/IE (run.bat), que no tienen control de volumen.
         audio_analysis["volume"] = "N/A"
         final_results.update(audio_analysis)
+    elif args.require_levels:
+        for field in LEVEL_RESULT_FIELDS:
+            final_results[field] = RESULT_FAIL
+        final_results["volume"] = "N/A"
     elif args.some:
         for field in LEVEL_RESULT_FIELDS:
             final_results[field] = missing
@@ -172,20 +190,18 @@ def main():
         final_results["volume"] = missing
         final_results["clipping"] = missing
     
+    # La prueba de botones es obligatoria: sin reporte, cada fila cuenta como FAIL.
     if btfile:
-        bt_results = parse_bluetooth_results(btfile)
-        final_results.update(bt_results)
-    elif args.some:
+        final_results.update(parse_bluetooth_results(btfile))
+    else:
         for field in BT_FIELDS.values():
-            final_results[field] = missing
-    
-    # Read microphone test
+            final_results[field] = RESULT_FAIL
+
     micfile = first_match(FILE_PATTERN_MICROPHONE)
     if micfile:
-        for line in read_text_file(micfile).splitlines():
-            if MIC_FIELD_RESULT in line:
-                parts = line.split()
-                final_results["resultado_mic"] = RESULT_PASS if "PAS" in parts[2] else RESULT_FAIL
+        final_results["resultado_mic"] = parse_mic_result(micfile)
+    elif args.require_mic:
+        final_results["resultado_mic"] = RESULT_FAIL
     else:
         final_results["resultado_mic"] = missing
     

@@ -117,7 +117,7 @@ namespace BluetoothHeadphoneTest
             if (index == 0)
                 form.LabelStatus.Text = "Preparación — coloque los audífonos";
             else
-                form.LabelStatus.Text = $"Prueba activa: {form.Session.Records[RecordIndex(index)].Name}";
+                form.LabelStatus.Text = $"Prueba activa: {form.Session.RecordForStep(index).Name}";
         }
 
         private void OnTestAutoCompleted(int idx, bool passed)
@@ -126,7 +126,7 @@ namespace BluetoothHeadphoneTest
 
             if (idx != 0)
             {
-                var rec = form.Session.Records[RecordIndex(idx)];
+                var rec = form.Session.RecordForStep(idx);
                 rec.Result = passed ? TestResult.Pass : TestResult.Fail;
                 rec.Timestamp = DateTime.Now;
             }
@@ -140,23 +140,6 @@ namespace BluetoothHeadphoneTest
                 ShowTest(idx + 1);
             };
             timer.Start();
-        }
-
-        // Paso N (N >= 1) corresponde al N-ésimo Record aplicable; el paso 0 es preparación.
-        private int RecordIndex(int stepIndex)
-        {
-            int found = 0;
-            var records = form.Session.Records;
-            for (int i = 0; i < records.Count; i++)
-            {
-                if (records[i].IsApplicable)
-                {
-                    found++;
-                    if (found == stepIndex)
-                        return i;
-                }
-            }
-            return stepIndex - 1;
         }
 
         private void ShowSummary()

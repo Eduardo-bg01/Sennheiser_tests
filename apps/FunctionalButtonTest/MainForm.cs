@@ -69,7 +69,6 @@ namespace BluetoothHeadphoneTest
             base.OnFormClosed(e);
         }
 
-        // Si no hubo actividad no se escribe reporte, para que run.bat reintente.
         private void WriteFallbackReportIfMissing()
         {
             try
@@ -78,20 +77,7 @@ namespace BluetoothHeadphoneTest
                 if (Directory.GetFiles(baseDir, "Prueba_*.txt").Length > 0)
                     return;
 
-                bool hasActivity = _session.CurrentTestIndex > 1;
-                if (!hasActivity)
-                {
-                    foreach (var rec in _session.Records)
-                    {
-                        if (rec.IsApplicable && (rec.Result != TestResult.Pending || rec.Timestamp.HasValue))
-                        {
-                            hasActivity = true;
-                            break;
-                        }
-                    }
-                }
-
-                if (!hasActivity)
+                if (!_session.HasActivity)
                     return;
 
                 _session.SaveReport();

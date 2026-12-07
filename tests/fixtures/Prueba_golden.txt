@@ -1,0 +1,16 @@
+﻿Dispositivo : ACCENTUM
+MAC         : AA:BB:CC:DD:EE:FF
+Fecha       : 07/12/2026  08:57
+
+──────────────────────────────────────────────────────
+  PRUEBA                           RESULTADO  HORA
+──────────────────────────────────────────────────────
+  Conexión Bluetooth               PASS       10:00:05
+  Play / Pausa                     FAIL       10:00:30
+  Anterior                         N/A        —
+  Siguiente                        N/A        —
+  Subir Volumen                    PASS       10:00:55
+  Bajar Volumen                    PEND       --:--:--
+──────────────────────────────────────────────────────
+──────────────────────────────────────────────────────
+  Resultado final: FALLIDO  (2/4)  •  N/A: 2

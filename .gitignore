@@ -40,3 +40,6 @@ scripts/config.json
 .DS_Store
 pendientes/
 final_results_converted.xml
+
+# Golden report used by the C# and Python tests
+!tests/fixtures/Prueba_golden.txt

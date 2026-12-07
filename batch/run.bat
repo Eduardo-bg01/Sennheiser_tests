@@ -193,7 +193,10 @@ exit /b 5
 for /f %%i in ('powershell -command "[int64](Get-Date).ToUniversalTime().Subtract([datetime]\"1970-01-01\").TotalMilliseconds"') do set timestamp=%%i
 echo %timestamp% > tiempo2.txt
 
-python "%ROOT%scripts\getFinalResults.py" --some
+set "RESULT_ARGS=--some"
+if "%RUN_LEVEL%"=="1" set "RESULT_ARGS=!RESULT_ARGS! --require-levels"
+if /i "%RUN_MICROPHONE%"=="1" set "RESULT_ARGS=!RESULT_ARGS! --require-mic"
+python "%ROOT%scripts\getFinalResults.py" !RESULT_ARGS!
 if errorlevel 1 (
     echo.
     echo ************************************************************
@@ -237,7 +240,7 @@ exit /b 0
 
 :set_audio_volume
 set "MODEL_IS_RS=NO"
-for /f %%r in ('powershell -NoProfile -Command "if (($env:DEVICE_NAME) -replace '[^A-Za-z0-9]','').ToUpper().StartsWith('RS') { 'YES' } else { 'NO' }"') do set "MODEL_IS_RS=%%r"
+for /f %%r in ('powershell -NoProfile -Command "if ((($env:DEVICE_NAME) -replace '[^A-Za-z0-9]','').ToUpper().StartsWith('RS')) { 'YES' } else { 'NO' }"') do set "MODEL_IS_RS=%%r"
 if /i "!MODEL_IS_RS!"=="YES" (set "VOLUME_PCT=95") else (set "VOLUME_PCT=85")
 echo Configurando volumen a !VOLUME_PCT!%% antes de la prueba de audio...
 "%APP_DIR%VolumeHelper.exe" !VOLUME_PCT! >nul 2>&1 || echo No se pudo configurar volumen.

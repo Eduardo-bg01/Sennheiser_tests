@@ -1,0 +1,46 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      REQUIRE_ALL: "1"          # a skipped check counts as a failure here
+      DOTNET_NOLOGO: "1"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+            10.0.x
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build every app
+        shell: pwsh
+        run: |
+          $failed = @()
+          foreach ($p in git ls-files '*.csproj' | Where-Object { $_ -notlike 'tests/*' }) {
+            dotnet build $p -c Release -nologo -v q
+            if ($LASTEXITCODE -ne 0) { $failed += $p }
+          }
+          if ($failed) { Write-Error "Build failed: $($failed -join ', ')"; exit 1 }
+
+      - name: C# tests
+        run: dotnet test tests/FunctionalButtonTest.Tests -c Release -nologo
+
+      - name: Python tests (signal detection)
+        run: python scripts/test_signal_detection.py
+
+      - name: Python tests (pipeline, run.bat, PowerShell on Windows PowerShell 5.1)
+        run: python scripts/test_pipeline.py

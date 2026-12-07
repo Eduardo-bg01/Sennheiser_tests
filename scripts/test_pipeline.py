@@ -1,0 +1,498 @@
+#!/usr/bin/env python3
+"""
+Smoke and contract tests for the result pipeline:
+  C# apps -> files -> run.bat -> getFinalResults.py -> converter.py -> XML
+
+Run: python3 scripts/test_pipeline.py
+Set REQUIRE_ALL=1 (CI does) to turn skipped checks into failures.
+"""
+import http.server
+import json
+import math
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import wave
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parent
+REPO = SCRIPTS.parent
+sys.path.insert(0, str(SCRIPTS))
+
+import converter  # noqa: E402
+import getFinalResults  # noqa: E402
+
+RUN_BAT = REPO / "batch" / "run.bat"
+APP = REPO / "apps" / "FunctionalButtonTest"
+GOLDEN = REPO / "tests" / "fixtures" / "Prueba_golden.txt"
+NS = {"ns0": "http://winit/webservices/"}
+
+BT_ROWS = list(getFinalResults.BT_FIELDS)
+
+
+class Skip(Exception):
+    pass
+
+
+# ── helpers ──────────────────────────────────────────────────────────────
+
+def button_report(rows, device="Momentum 4", mac="AA:BB:CC:DD:EE:FF"):
+    """Prueba_*.txt as TestSession.BuildReportText writes it (layout pinned by the golden test)."""
+    golden = GOLDEN.read_text(encoding="utf-8-sig").splitlines()
+    head = [f"Dispositivo : {device}", f"MAC         : {mac}"] + golden[2:7]
+    body = []
+    for name, res in rows:
+        time = "—" if res == "N/A" else ("--:--:--" if res == "PEND" else "10:00:01")
+        body.append(f"  {name:<32} {res:<10} {time}")
+    tail = [l for l in golden[7:] if not l.strip().startswith(tuple(BT_ROWS))]
+    return "﻿" + "\n".join(head + body + tail) + "\n"
+
+
+def all_rows(value="PASS", **overrides):
+    return [(n, overrides.get(getFinalResults.BT_FIELDS[n], value)) for n in BT_ROWS]
+
+
+def results_json(left=-20.0, right=-20.5, left_peak=-3.0, right_peak=-3.5):
+    return json.dumps({"measurements": [
+        {"channel": "Left", "dbfs": left, "peak_dbfs": left_peak},
+        {"channel": "Right", "dbfs": right, "peak_dbfs": right_peak},
+    ], "signal_present": True, "signal_reason": ""})
+
+
+def run_station(tmp, files, args=("--some",)):
+    """Write the per-unit files, run both scripts as run.bat does, return (rc, data, xml_result)."""
+    work = Path(tempfile.mkdtemp(dir=tmp))
+    for name, content in files.items():
+        (work / name).write_text(content, encoding="utf-8")
+    gfr = subprocess.run([sys.executable, "-I", str(SCRIPTS / "getFinalResults.py"), *args],
+                         cwd=work, capture_output=True, text=True)
+    if gfr.returncode != 0:
+        return gfr.returncode, None, None
+    data = json.loads((work / "final_results.json").read_text())
+    conv = subprocess.run([sys.executable, "-I", str(SCRIPTS / "converter.py"), "--no-upload"],
+                          cwd=work, capture_output=True, text=True)
+    assert conv.returncode == 0, conv.stderr
+    root = ET.fromstring((work / "final_results_converted.xml").read_text(encoding="utf-8"))
+    return 0, data, root.find("./ns0:xDoc/record/Result", NS).text
+
+
+def unit(rows=None, hearing="True", serial="0364031120", **extra):
+    files = {"serial.txt": serial, "hearingPassResults.txt": hearing,
+             "Prueba_Momentum 4_20261207_1000.txt": button_report(rows or all_rows())}
+    files.update(extra)
+    return {k: v for k, v in files.items() if v is not None}
+
+
+def find_powershell():
+    for exe in ("powershell", "pwsh", str(Path.home() / ".dotnet" / "tools" / "pwsh")):
+        path = shutil.which(exe) or (exe if Path(exe).exists() else None)
+        if path:
+            return path
+    raise Skip("PowerShell not installed")
+
+
+def run_ps(command, cwd=None, env=None):
+    out = subprocess.run([find_powershell(), "-NoProfile", "-Command", command], cwd=cwd,
+                         env={**os.environ, **(env or {})}, capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    return out.stdout.strip()
+
+
+def bat_text():
+    return RUN_BAT.read_bytes().decode("utf-8")
+
+
+def bat_powershell(target_var):
+    """The -Command text of the run.bat line that sets target_var."""
+    for line in bat_text().splitlines():
+        if f'set "{target_var}=' in line and "powershell" in line:
+            return re.search(r'-Command "(.*)"[`\']\)', line).group(1)
+    raise AssertionError(f"no powershell line sets {target_var}")
+
+
+def cs_source(name):
+    return (APP / name).read_text(encoding="utf-8-sig")
+
+
+def cs_method(source, signature):
+    start = source.index(signature)
+    return source[start:source.index("\n        }", start)]
+
+
+# ── contracts between the C# app and the Python parser ───────────────────
+
+BUILD_RECORDS = "static List<TestRecord> BuildRecords("
+
+
+def test_report_rows_match_csharp(_):
+    body = cs_method(cs_source("TestSession.cs"), BUILD_RECORDS)
+    assert re.findall(r'Name\s*=\s*"([^"]+)"', body) == BT_ROWS
+
+
+def test_step_order_matches_record_order(_):
+    # Step N writes into the N-th applicable record, so both lists must keep the same order.
+    records = re.findall(r"p\.Has(\w+)", cs_method(cs_source("TestSession.cs"), BUILD_RECORDS))
+    steps = re.findall(r"profile\.Has(\w+)",
+                       cs_method(cs_source("TestStepManager.cs"), "static List<Func<TestPanel>> BuildSteps("))
+    assert len(records) == 6 and records == steps, (records, steps)
+
+
+def test_report_tokens_match_csharp(_):
+    body = cs_method(cs_source("TestSession.cs"), "public string BuildReportText(")
+    assert set(re.findall(r'"(PASS|FAIL|N/A|PEND)"', body)) == set(getFinalResults.BT_RESULT_TOKENS)
+
+
+def test_golden_report_parses(_):
+    res = getFinalResults.parse_bluetooth_results(str(GOLDEN))
+    assert res == {"bluetooth": "PASS", "play_pausa": "FAIL", "anterior": "N/A",
+                   "siguiente": "N/A", "subir_volumen": "PASS", "bajar_volumen": "PEND"}, res
+
+
+def test_subtest_ids_never_move(_):
+    # TestIDNumber = position. The backend keys on it: append only, never reorder.
+    assert converter.SUBTESTS == [
+        "distorsion", "left_dbfs", "left_peak", "right_dbfs", "right_peak",
+        "balance", "volume", "clipping", "bluetooth", "play_pausa",
+        "anterior", "siguiente", "subir_volumen", "bajar_volumen", "resultado_mic",
+        "deteccion_senal", "audio_fail"]
+
+
+def test_xml_is_valid_and_escaped(_):
+    xml = converter.pretty_with_ns(converter.build_xml(
+        {"serial": "0012345678", "distorsion": "PASS", "Username": "A&B <x>"}))
+    root = ET.fromstring(xml)
+    rec = root.find("./ns0:xDoc/record", NS)
+    assert rec.find("SerialNumber").text == "0012345678"
+    assert rec.find("Username").text == "A&B <x>"
+    # Wire format as uploaded today: empty tags stay unprefixed (see README).
+    assert root.find("dbType") is not None and root.find("accesstoken") is not None
+
+
+# ── full station runs (real scripts, real files) ─────────────────────────
+
+def test_station_good_unit_passes(tmp):
+    rc, data, result = run_station(tmp, unit())
+    assert (rc, result) == (0, "PASS"), data
+
+
+def test_station_any_button_fail_fails(tmp):
+    for field in getFinalResults.BT_FIELDS.values():
+        _, data, result = run_station(tmp, unit(all_rows(**{field: "FAIL"})))
+        assert result == "FAIL" and data[field] == "FAIL", field
+
+
+def test_station_unfinished_button_fails(tmp):
+    _, _, result = run_station(tmp, unit(all_rows(bajar_volumen="PEND")))
+    assert result == "FAIL"
+
+
+def test_station_not_applicable_buttons_pass(tmp):
+    _, _, result = run_station(tmp, unit(all_rows(anterior="N/A", siguiente="N/A")))
+    assert result == "PASS"
+
+
+def test_station_hearing_verdicts(tmp):
+    for hearing, expected in [("True", "PASS"), ("True\r\n", "PASS"), ("﻿True", "PASS"),
+                              ("False", "FAIL"), ("", "FAIL"), ("garbage", "FAIL"), (None, "FAIL")]:
+        _, data, result = run_station(tmp, unit(hearing=hearing))
+        assert result == expected, (repr(hearing), data)
+
+
+def test_station_missing_button_report_fails(tmp):
+    files = unit()
+    del files["Prueba_Momentum 4_20261207_1000.txt"]
+    _, _, result = run_station(tmp, files)
+    assert result == "FAIL"
+
+
+def test_station_serial(tmp):
+    for serial in (None, "", "  \r\n"):
+        rc, _, _ = run_station(tmp, unit(serial=serial))
+        assert rc == 1, repr(serial)
+    _, data, _ = run_station(tmp, unit(serial="0012345678\r\n"))
+    assert data["serial"] == "0012345678"
+
+
+def test_station_levels(tmp):
+    req = ("--some", "--require-levels")
+    cases = [
+        (results_json(), req, "PASS"),
+        (results_json(left=-20, right=-25), req, "FAIL"),             # 5 dB imbalance
+        (results_json(left_peak=0.5), req, "FAIL"),                   # peak over 0 dBFS
+        (None, req, "FAIL"),                                          # LevelTest required, no data
+        (None, ("--some",), "PASS"),                                  # model without LevelTest
+    ]
+    for rj, args, expected in cases:
+        _, data, result = run_station(tmp, unit(**{"results.json": rj}), args)
+        assert result == expected, (rj, args, data)
+        if rj or "--require-levels" in args:
+            assert data["volume"] == "N/A"
+
+
+def test_station_microphone(tmp):
+    for value, expected in [("PASÓ", "PASS"), ("FALLÓ", "FAIL"), ("N/A", "PASS"), ("No definido", "FAIL")]:
+        report = f"﻿╔══╗\n  Resultado       : {value}\n  Fecha y hora    : 07/12/2026\n"
+        _, data, result = run_station(tmp, unit(**{"MicroTest_20261207_100000.txt": report}),
+                                      ("--some", "--require-mic"))
+        assert result == expected, (value, data)
+    _, _, result = run_station(tmp, unit(), ("--some", "--require-mic"))
+    assert result == "FAIL"
+
+
+def test_audiotest_rs_verdict_needs_every_input(_):
+    src = (REPO / "apps/pruebasAudifonos/AudioTest/AudioTest/Form1.cs").read_text(encoding="utf-8-sig")
+    rs_end = src[src.index("SaveConnectionSummary();", src.index("TryAddModesTest())")):]
+    assert "bool allPassed = connectionResults.All(r => r.passed);" in rs_end
+    assert re.search(r'WriteAllText\("hearingPassResults\.txt", allPassed\.ToString\(\)\)', rs_end)
+
+
+def converter_cli(work, endpoint, *args):
+    return subprocess.run([sys.executable, "-I", str(SCRIPTS / "converter.py"), *args], cwd=work,
+                          env={**os.environ, "AZURE_API_ENDPOINT": endpoint}, capture_output=True, text=True)
+
+
+def test_converter_upload_failure_is_kept_and_retried(tmp):
+    received = []
+
+    class Api(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            received.append(self.rfile.read(int(self.headers["Content-Length"])))
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    (tmp / "final_results.json").write_text(json.dumps({"serial": "0364031120", "distorsion": "PASS"}))
+    down = converter_cli(tmp, "http://127.0.0.1:9/api")
+    pending = list((tmp / "pendientes").glob("0364031120_*.xml"))
+    assert down.returncode == 1 and len(pending) == 1, down.stdout
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Api)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/api"
+        retry = converter_cli(tmp, url, "--retry-pending")
+        assert retry.returncode == 0 and not pending[0].exists(), retry.stdout
+        assert b"<SerialNumber>0364031120</SerialNumber>" in received[0]
+        assert converter_cli(tmp, url).returncode == 0
+        assert len(received) == 2
+    finally:
+        server.shutdown()
+
+
+# ── run.bat ──────────────────────────────────────────────────────────────
+
+def test_run_bat_uses_crlf(_):
+    raw = RUN_BAT.read_bytes()
+    assert raw.count(b"\n") == raw.count(b"\r\n"), "LF-only lines break labels and goto in cmd"
+
+
+def test_run_bat_labels_exist(_):
+    text = bat_text()
+    labels = {m.lower() for m in re.findall(r"^:(\w+)", text, re.M)}
+    targets = re.findall(r"\b(?:goto|call)\s+:?(\w+)", text, re.I)
+    missing = {t for t in targets if t.lower() not in labels | {"eof"}}
+    assert not missing, missing
+
+
+def test_run_bat_echo_parens_escaped_in_blocks(_):
+    depth, bad = 0, []
+    for n, line in enumerate(bat_text().splitlines(), 1):
+        s = line.strip()
+        if depth > 0 and re.match(r"(echo|rem)\b", s, re.I) and re.search(r"(?<!\^)\)", s):
+            bad.append(n)
+        if s.startswith(")"):
+            depth -= 1
+        if s.endswith("("):
+            depth += 1
+    assert depth == 0 and not bad, ("unbalanced blocks" if depth else f"unescaped ')' on lines {bad}")
+
+
+def test_run_bat_cleans_every_result_file(_):
+    clean = next(l for l in bat_text().splitlines() if l.startswith("del /q Prueba_"))
+    for pattern in ("Prueba_*", "results.json", "MicroTest_*", "hearingPass*", "final_results*", "tiempo*"):
+        assert pattern in clean, pattern
+    assert re.search(r"del /q serial\*", bat_text())
+
+
+def test_run_bat_calibration_leaves_no_results(_):
+    text = bat_text()
+    block = text[text.index('set "CALIBRATION=1"'):text.index("Calibracion del dia vigente")]
+    assert block.index("LevelTest.exe") < block.index("del /q results.json")
+
+
+def test_run_bat_stops_on_python_errors(_):
+    lines = [l.strip() for l in bat_text().splitlines()]
+    for i, line in enumerate(lines):
+        if line.startswith("python ") and "--retry-pending" not in line:
+            assert lines[i + 1].startswith("if errorlevel 1"), line
+
+
+def test_run_bat_requires_levels_when_leveltest_ran(_):
+    text = bat_text()
+    assert 'if "%RUN_LEVEL%"=="1" set "RESULT_ARGS=!RESULT_ARGS! --require-levels"' in text
+    assert "getFinalResults.py\" !RESULT_ARGS!" in text
+
+
+def test_run_bat_reads_name_and_mac_from_report(tmp):
+    work = Path(tempfile.mkdtemp(dir=tmp))
+    (work / "Prueba_HD 400U_20261207_1000.txt").write_text(
+        button_report(all_rows(), device="Headphones (HD 400U)", mac="00:1B:66:0A:BC:DE"), encoding="utf-8")
+    assert run_ps(bat_powershell("DEVICE_NAME"), cwd=work) == "Headphones (HD 400U)"
+    assert run_ps(bat_powershell("DEVICE_MAC"), cwd=work) == "00:1B:66:0A:BC:DE"
+
+
+def test_run_bat_powershell_has_no_syntax_errors(_):
+    snippets = []
+    for n, line in enumerate(bat_text().splitlines(), 1):
+        m = (re.search(r'powershell[^"]*?-command "(.*?)"[\'`]\)', line, re.I)
+             or re.search(r'powershell[^"]*?-command "(.*)"', line, re.I))
+        if m:
+            code = m.group(1).replace('\\"', '"').replace("%ROOT%", "C:\\bench\\")
+            snippets.append({"line": n, "code": code})
+    assert len(snippets) >= 10, len(snippets)
+    script = (
+        "$errs = @(); foreach ($s in ($env:SNIPPETS | ConvertFrom-Json)) {"
+        " $e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput($s.code, [ref]$null, [ref]$e);"
+        " if ($e) { $errs += \"line $($s.line): $($e[0].Message)\" } };"
+        " $f = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($env:PS1, [ref]$null, [ref]$f);"
+        " if ($f) { $errs += \"show_bluetooth.ps1: $($f[0].Message)\" }; $errs -join '; '")
+    errors = run_ps(script, env={"SNIPPETS": json.dumps(snippets), "PS1": str(REPO / "show_bluetooth.ps1")})
+    assert errors == "", errors
+
+
+# Every model the app knows -> (LevelTest runs, RS volume 95%).
+MODEL_ROUTING = {
+    "Momentum 4": (False, False),
+    "Momentum TW 4": (False, False),
+    "Headphones (HD 400U)": (True, False),
+    "ACCENTUM": (False, False),
+    "ACCENTUM PLUS": (False, False),
+    "HDB 630": (False, False),
+    "HD 400U": (True, False),
+    "HD 550 / 560S / 569 / 599 / 600 / 650 / 660S2": (True, False),
+    "HDR 175": (False, False),
+    "RS 120-W": (False, True),
+    "RS 195": (False, True),
+    "RS 255 / RS 275": (False, True),
+    "IE 200 / 600 / 900": (True, False),
+}
+
+
+def test_every_model_has_a_routing_decision(_):
+    registry = cs_source("Deviceprofileregistry.cs")
+    bt = registry[registry.index("_btProfiles = new()"):registry.index("JackModelNames")]
+    known = set(re.findall(r'new DeviceProfile\("([^"]+)"\)', bt))
+    jack = registry[registry.index("JackModelNames"):registry.index("};", registry.index("JackModelNames"))]
+    known |= set(re.findall(r'"([^"]+)"', jack))
+    assert known == set(MODEL_ROUTING), known ^ set(MODEL_ROUTING)
+
+
+def test_run_bat_routes_each_model(_):
+    level_cmd, rs_cmd = bat_powershell("LEVEL_MATCH"), bat_powershell("MODEL_IS_RS")
+    for name, (level, rs) in MODEL_ROUTING.items():
+        env = {"DEVICE_NAME": name}
+        assert run_ps(level_cmd, env=env) == ("YES" if level else "NO"), name
+        assert run_ps(rs_cmd, env=env) == ("YES" if rs else "NO"), name
+
+
+def test_run_bat_bluetooth_cleanup_only_for_real_macs(_):
+    line = next(l for l in bat_text().splitlines() if "Remove-PnpDevice" in l)
+    assert "Where-Object { $_.InstanceId -match $mac } | Remove-PnpDevice" in line, "must only unpair the tested MAC"
+    mac_expr = re.search(r'(\$mac = \(.*?\));', line).group(1)
+    for value, expected in [("AA:BB:CC:DD:EE:FF", "12"), ("JACK", "2"), ("USB", "1"), ("", "0")]:
+        assert run_ps(f"{mac_expr}; $mac.Length", env={"DEVICE_MAC": value}) == expected, value
+
+
+# ── db_chart.py: what LevelTest feeds it ─────────────────────────────────
+
+def write_wav(path, channels, width, fn, n=22050):
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(width)
+        w.setframerate(44100)
+        frames = bytearray()
+        for i in range(n):
+            for c in range(channels):
+                v = fn(i, c)
+                if width == 1:
+                    frames += struct.pack("<B", int((v + 1) * 127.5))
+                elif width == 2:
+                    frames += struct.pack("<h", int(v * 32767))
+                elif width == 3:
+                    frames += int(v * 8388607).to_bytes(3, "little", signed=True)
+                else:
+                    frames += struct.pack("<i", int(v * 2147483647))
+        w.writeframes(bytes(frames))
+
+
+def strict_json(text):
+    def reject(c):
+        raise ValueError(f"{c} is not valid JSON for LevelTest (System.Text.Json)")
+    return json.loads(text, parse_constant=reject)
+
+
+def test_db_chart_handles_any_stereo_recording(tmp):
+    sine = lambda i, c: 0.5 * math.sin(2 * math.pi * 440 * i / 44100)
+    cases = {
+        "silence": (2, 2, lambda i, c: 0.0, 22050),
+        "pcm8": (2, 1, sine, 22050),
+        "pcm24": (2, 3, sine, 22050),
+        "pcm32": (2, 4, sine, 22050),
+        "tiny": (2, 2, sine, 10),
+        "empty": (2, 2, sine, 0),
+        "one_dead_channel": (2, 2, lambda i, c: sine(i, c) if c == 0 else 0.0, 22050),
+    }
+    for name, (ch, width, fn, n) in cases.items():
+        wav, js = tmp / f"{name}.wav", tmp / f"{name}.json"
+        write_wav(wav, ch, width, fn, n)
+        run = subprocess.run([sys.executable, "-I", str(SCRIPTS / "db_chart.py"), "--input", str(wav),
+                              "--json-out", str(js)], capture_output=True, text=True)
+        assert run.returncode == 0, (name, run.stderr)
+        data = strict_json(js.read_text())
+        channels = {m["channel"] for m in data["measurements"]}
+        assert {"Left", "Right"} <= channels, (name, channels)
+
+
+def test_db_chart_rejects_bad_input(tmp):
+    write_wav(tmp / "mono.wav", 1, 2, lambda i, c: 0.1)
+    (tmp / "garbage.wav").write_text("not a wav")
+    for name in ("mono", "garbage", "missing"):
+        run = subprocess.run([sys.executable, "-I", str(SCRIPTS / "db_chart.py"), "--input",
+                              str(tmp / f"{name}.wav"), "--json-out", str(tmp / f"{name}.json")],
+                             capture_output=True, text=True)
+        assert run.returncode != 0 and not (tmp / f"{name}.json").exists(), name
+
+
+# ── runner ───────────────────────────────────────────────────────────────
+
+def main():
+    strict = os.environ.get("REQUIRE_ALL") == "1"
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    failed, skipped = [], []
+    with tempfile.TemporaryDirectory() as td:
+        for t in tests:
+            tmp = Path(tempfile.mkdtemp(dir=td))
+            try:
+                t(tmp)
+                print(f"PASS {t.__name__}")
+            except Skip as why:
+                skipped.append(t.__name__)
+                print(f"SKIP {t.__name__}: {why}")
+            except Exception as exc:
+                failed.append(t.__name__)
+                print(f"FAIL {t.__name__}: {type(exc).__name__}: {exc}")
+    print(f"\n{len(tests) - len(failed) - len(skipped)} passed, {len(failed)} failed, {len(skipped)} skipped.")
+    if failed or (strict and skipped):
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

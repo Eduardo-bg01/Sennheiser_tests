@@ -182,7 +182,42 @@ unit is **not** registered: retest it.
 | `scripts/db_chart.py` | WAV analysis: RMS/peak/crest per channel, JSON out, optional `--baseline calibracion.txt`, optional PNG chart. |
 | `scripts/getFinalResults.py` | Aggregates raw outputs into `final_results.json`. |
 | `scripts/converter.py` | `final_results.json` → XML (`DataWipeResultV2`) + API upload. Stdlib only. |
-| `scripts/test_signal_detection.py` | Self-checks: `python3 scripts/test_signal_detection.py` |
+| `scripts/test_signal_detection.py` | Self-checks for signal detection, level analysis and the converter. |
+| `scripts/test_pipeline.py` | Smoke and contract tests for the whole result path (see Testing). |
+
+## Testing
+
+Run all of these before deploying a build to a station. GitHub Actions runs the
+same set on Windows on every push (`.github/workflows/tests.yml`).
+
+```
+python3 scripts/test_signal_detection.py
+python3 scripts/test_pipeline.py
+dotnet test tests/FunctionalButtonTest.Tests
+```
+
+What they protect:
+
+- **Station runs:** `getFinalResults.py` + `converter.py` run as real processes on
+  generated unit files: every button row failing, unfinished tests, missing
+  files, bad serials, level and microphone results. Missing data must end as FAIL.
+- **Contracts:** the button report layout is pinned by
+  `tests/fixtures/Prueba_golden.txt`. The C# test checks that `TestSession`
+  writes it, the Python test checks that `getFinalResults.py` reads it. Renaming
+  a test row, changing step order or moving a `TestIDNumber` fails a test.
+- **run.bat:** CRLF endings, labels, unescaped `)` inside blocks, cleanup of every
+  result file, calibration cleanup, Python error checks, and every PowerShell
+  snippet is parsed and the model routing (LevelTest / RS volume) is executed for
+  each model the app knows. These need PowerShell; set `REQUIRE_ALL=1` to make a
+  missing PowerShell a failure instead of a skip.
+- **C# logic:** model lookup, step-to-result mapping, pass/fail and report saving.
+
+When you add a model to `DeviceProfileRegistry`, also add it to `MODEL_ROUTING`
+in `scripts/test_pipeline.py` with its LevelTest and RS decision; the tests fail
+until you do.
+
+If the report layout changes on purpose, regenerate the golden file with
+`UPDATE_GOLDEN=1 dotnet test tests/FunctionalButtonTest.Tests` and review the diff.
 
 ## Site configuration
 

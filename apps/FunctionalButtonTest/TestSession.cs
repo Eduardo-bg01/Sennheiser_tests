@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 
 namespace BluetoothHeadphoneTest
@@ -85,6 +86,21 @@ namespace BluetoothHeadphoneTest
         }
 
         public BluetoothDeviceInfo SelectedDevice { get; set; }
+
+        // Paso N (N >= 1) corresponde al N-ésimo Record aplicable; el paso 0 es preparación.
+        public TestRecord RecordForStep(int step)
+        {
+            int found = 0;
+            foreach (var r in Records)
+                if (r.IsApplicable && ++found == step)
+                    return r;
+            throw new ArgumentOutOfRangeException(nameof(step), step, "No hay prueba aplicable para este paso.");
+        }
+
+        // Sin actividad no se escribe reporte al cerrar, para que run.bat reintente.
+        public bool HasActivity =>
+            CurrentTestIndex > 1 ||
+            Records.Any(r => r.IsApplicable && (r.Result != TestResult.Pending || r.Timestamp.HasValue));
 
         public bool AllPassed
         {
