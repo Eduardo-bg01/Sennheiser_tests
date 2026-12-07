@@ -38,6 +38,28 @@ public class RegistryTests
                     p.HasNextTrack && p.HasVolumeUp && p.HasVolumeDown);
     }
 
+    [Theory]
+    [InlineData("MOMENTUM 4", "Momentum 4", true)]
+    [InlineData("ACCENTUM PLUS usado", "ACCENTUM PLUS", false)]
+    [InlineData("Mi ACCENTUM", "ACCENTUM", false)]
+    public void FindProfile_FlagsGuessesForConfirmation(string name, string model, bool exact)
+    {
+        var p = DeviceProfileRegistry.FindProfile(name, out bool isExact);
+        Assert.Equal(model, p.ModelName);
+        Assert.Equal(exact, isExact);
+    }
+
+    [Theory]
+    [InlineData("Some Unknown Headset")]
+    [InlineData("Pixel 8")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void FindProfile_UnknownModelIsNotGuessed(string name)
+    {
+        Assert.Null(DeviceProfileRegistry.FindProfile(name, out bool exact));
+        Assert.False(exact);
+    }
+
     [Fact]
     public void GetProfileIfRegistered_OnlyExactNames()
     {

@@ -120,14 +120,20 @@ namespace BluetoothHeadphoneTest
             return null;
         }
 
-        public static DeviceProfile GetProfile(string modelName)
+        // Nombre exacto, o el modelo registrado más largo contenido en el nombre
+        // (Windows permite renombrar el dispositivo). exact=false avisa que es una
+        // suposición que el operador debe confirmar. null si nada coincide.
+        public static DeviceProfile FindProfile(string modelName, out bool exact)
         {
-            if (string.IsNullOrWhiteSpace(modelName))
-                return new DeviceProfile("(genérico)");
+            exact = false;
+            if (string.IsNullOrWhiteSpace(modelName)) return null;
 
-            foreach (var p in _btProfiles)
-                if (p.ModelName.Equals(modelName, System.StringComparison.OrdinalIgnoreCase))
-                    return p;
+            var hit = GetProfileIfRegistered(modelName);
+            if (hit != null)
+            {
+                exact = true;
+                return hit;
+            }
 
             // Gana la subcadena más larga: "ACCENTUM" y "ACCENTUM PLUS" tienen botones distintos.
             DeviceProfile best = null;
@@ -138,11 +144,15 @@ namespace BluetoothHeadphoneTest
                 if (best == null || p.ModelName.Length > best.ModelName.Length)
                     best = p;
             }
-            if (best != null)
-                return best;
+            return best;
+        }
 
+        public static DeviceProfile GetProfile(string modelName)
+        {
             // Desconocido: todas las pruebas habilitadas, para no saltarse ninguna.
-            return new DeviceProfile(modelName);
+            // DeviceSelectForm ya no deja iniciar un modelo desconocido.
+            return FindProfile(modelName, out _)
+                ?? new DeviceProfile(string.IsNullOrWhiteSpace(modelName) ? "(genérico)" : modelName);
         }
 
         public static DeviceProfile GetJackProfile(string jackModelName)

@@ -7,6 +7,7 @@ import argparse
 import glob
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 
@@ -20,7 +21,11 @@ FILE_PATTERN_TIME_START = "tiempo1.txt"
 FILE_PATTERN_TIME_END = "tiempo2.txt"
 
 # Audio measurement thresholds
-CHANNEL_BALANCE_THRESHOLD = 2  # dB difference acceptable
+# Max L/R difference in dB. HD/IE use the tighter limit, as does a unit with no
+# model name (fail-closed). Same family rule as run.bat and LevelTest.
+BALANCE_DB_HD_IE = 2
+BALANCE_DB_OTHER = 3
+HD_IE_FAMILY = re.compile(r"(HD|IE)[0-9]")
 # PCM can't exceed full scale, so a peak within 0.1 dB of it means the signal was cut off.
 CLIPPING_THRESHOLD = -0.1  # dBFS - peak at or above this is clipping
 # Room noise is around -52 dBFS; at or below this the E.A.R.S. channel carries no signal.
@@ -89,6 +94,19 @@ def parse_bluetooth_results(filepath):
                     results[field] = tokens[0]
     return results
 
+def parse_device_name(filepath):
+    """'Dispositivo : <name>' line of Prueba_*.txt, or '' if absent."""
+    for line in read_text_file(filepath).splitlines():
+        if line.strip().startswith("Dispositivo") and ":" in line:
+            return line.split(":", 1)[1].strip()
+    return ""
+
+def balance_limit_db(device_name):
+    norm = re.sub(r"[^A-Za-z0-9]", "", device_name or "").upper()
+    if not norm or HD_IE_FAMILY.search(norm):
+        return BALANCE_DB_HD_IE
+    return BALANCE_DB_OTHER
+
 def parse_mic_result(filepath):
     """MicroTest writes 'Resultado : PASÓ | FALLÓ | No definido | N/A'."""
     for line in read_text_file(filepath).splitlines():
@@ -100,7 +118,7 @@ def parse_mic_result(filepath):
                 return "N/A"
     return RESULT_FAIL
 
-def analyze_audio_levels(measurements):
+def analyze_audio_levels(measurements, balance_db=BALANCE_DB_HD_IE):
     """Analyze audio measurements for balance, clipping and a live signal on both channels."""
     results = {}
     left_dbfs = None
@@ -122,7 +140,7 @@ def analyze_audio_levels(measurements):
     
     if left_dbfs is not None and right_dbfs is not None:
         diff = abs(right_dbfs - left_dbfs)
-        results["balance"] = RESULT_PASS if diff <= CHANNEL_BALANCE_THRESHOLD else RESULT_FAIL
+        results["balance"] = RESULT_PASS if diff <= balance_db else RESULT_FAIL
 
 
     if left_peak is not None and right_peak is not None:
@@ -174,9 +192,13 @@ def main():
     if os.path.exists(FILE_PATTERN_RESULTS):
         results_text = read_text_file(FILE_PATTERN_RESULTS)
         results = json.loads(results_text)
-        audio_analysis = analyze_audio_levels(results.get("measurements", []))
-        # deteccion_senal mirrors the operator's AudioTest verdict, not the auto signal
-        # detector (informational only), unless a channel was dead or missing.
+        device = parse_device_name(btfile) if btfile else ""
+        audio_analysis = analyze_audio_levels(results.get("measurements", []), balance_limit_db(device))
+        # LevelTest only keeps a no-audio measurement when the operator confirmed
+        # it as a unit failure; anything other than an explicit True is a FAIL.
+        if results.get("signal_present") is not True:
+            audio_analysis["deteccion_senal"] = RESULT_FAIL
+        # Otherwise deteccion_senal mirrors the operator's AudioTest verdict.
         if audio_analysis.get("deteccion_senal") != RESULT_FAIL:
             audio_analysis["deteccion_senal"] = final_results["distorsion"]
         # LevelTest solo corre para HD/IE (run.bat), que no tienen control de volumen.

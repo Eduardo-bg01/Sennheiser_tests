@@ -225,7 +225,17 @@ namespace AudioTest
                     return;
                 }
 
-                SetPlaybackVolume(100);
+                // run.bat decide el volumen por modelo (AUDIO_VOLUME); se aplica a la
+                // salida elegida, no al dispositivo predeterminado de Windows.
+                int volume = int.TryParse(Environment.GetEnvironmentVariable("AUDIO_VOLUME"), out int v) && v is > 0 and <= 100 ? v : 100;
+                string headphonesName = comboHeadphones.SelectedItem as string ?? "";
+                if (!SetPlaybackVolume(volume, headphonesName))
+                {
+                    MessageBox.Show(
+                        $"No se pudo ajustar el volumen de \"{headphonesName}\".\r\n\r\n" +
+                        $"Póngalo manualmente en {volume}% (sin silencio) y presione Aceptar.",
+                        "Volumen", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
                 try
                 {
                     StartRecording();
@@ -783,30 +793,23 @@ namespace AudioTest
             panel4.Padding = new Padding(24, 10, 24, 10);
         }
 
-        private static void SetPlaybackVolume(int percent)
+        // VolumeHelper ajusta el volumen del dispositivo por nombre; false si no pudo.
+        private static bool SetPlaybackVolume(int percent, string deviceName)
         {
             string helperPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "VolumeHelper.exe");
-            if (!File.Exists(helperPath))
-            {
-                return;
-            }
-
+            if (!File.Exists(helperPath) || string.IsNullOrWhiteSpace(deviceName))
+                return false;
             try
             {
-                using var process = Process.Start(new ProcessStartInfo
-                {
-                    FileName = helperPath,
-                    Arguments = percent.ToString(),
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true
-                });
-
-                process?.WaitForExit(5000);
+                var psi = new ProcessStartInfo { FileName = helperPath, UseShellExecute = false, CreateNoWindow = true };
+                psi.ArgumentList.Add(percent.ToString());
+                psi.ArgumentList.Add(deviceName);
+                using var process = Process.Start(psi);
+                return process != null && process.WaitForExit(15000) && process.ExitCode == 0;
             }
             catch
             {
+                return false;
             }
         }
     }

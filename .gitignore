@@ -39,6 +39,8 @@ scripts/config.json
 .log
 .DS_Store
 pendientes/
+subidas.log
+leveltest_dispositivos.txt
 final_results_converted.xml
 
 # Golden report used by the C# and Python tests

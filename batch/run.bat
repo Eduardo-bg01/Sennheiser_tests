@@ -25,6 +25,13 @@ if exist pendientes\*.xml (
     echo Reintentando resultados que no se subieron antes...
     python "%ROOT%scripts\converter.py" --retry-pending
 )
+if exist pendientes\rechazados\*.xml (
+    echo ************************************************************
+    echo  AVISO: hay resultados RECHAZADOS por el servidor en
+    echo  pendientes\rechazados. No se reintentan solos.
+    echo  Avise al supervisor.
+    echo ************************************************************
+)
 
 :: Verify all required executables exist
 set "NEEDED=AskForSerial2.exe BluetoothHeadphoneTest.exe AudioTest.exe VolumeHelper.exe LevelTest.exe"
@@ -56,10 +63,16 @@ if exist calibracion.txt (
 )
 if "%CALIB_NEEDED%"=="1" (
     echo Calibracion diaria requerida - midiendo ruido ambiente...
+    del /q calibracion.txt >nul 2>&1
     set "CALIBRATION=1"
     start /wait "" "%APP_DIR%LevelTest.exe"
     set "CALIBRATION="
     del /q results.json recorded* resultado.png >nul 2>&1
+    if not exist calibracion.txt (
+        echo Error: la calibracion diaria no se completo. Sin ella no se puede medir.
+        set "ABORT_CODE=8"
+        goto ABORT
+    )
 ) else (
     echo Calibracion del dia vigente ^(calibracion.txt: !CALDATE!^).
 )
@@ -103,7 +116,7 @@ set /a CONTROLS_ATTEMPTS+=1
 start /wait "" "%APP_DIR%BluetoothHeadphoneTest.exe"
 call :wait_for_result_file "Prueba_*.txt" 5
 if exist Prueba_*.txt (
-    echo [CONTROLS] PASSED
+    echo [CONTROLS] Reporte de botones registrado
     for /f "usebackq delims=" %%a in (`powershell -NoProfile -Command "$line = (Select-String -Path Prueba_*.txt -Pattern 'Dispositivo' | Select-Object -First 1).Line; $line.Substring($line.IndexOf(':') + 1).Trim()"`) do set "DEVICE_NAME=%%a"
     for /f "usebackq delims=" %%a in (`powershell -NoProfile -Command "$line = (Select-String -Path Prueba_*.txt -Pattern '^MAC' | Select-Object -First 1).Line; $line.Substring($line.IndexOf(':') + 1).Trim()"`) do set "DEVICE_MAC=%%a"
     call :detect_level_test
@@ -111,7 +124,7 @@ if exist Prueba_*.txt (
     goto TEST_AUDIO
 )
 if !CONTROLS_ATTEMPTS! LSS %MAX_RETRIES% (
-    echo [CONTROLS] FAILED - Intento !CONTROLS_ATTEMPTS!/%MAX_RETRIES%
+    echo [CONTROLS] Sin reporte - Intento !CONTROLS_ATTEMPTS!/%MAX_RETRIES%
     goto RETRY_CONTROLS
 )
 echo [CONTROLS] FAILED - Max retries exceeded
@@ -136,7 +149,7 @@ if exist hearingPassResults.txt (
     goto POST_AUDIO
 )
 if !AUDIO_ATTEMPTS! LSS %MAX_RETRIES% (
-    echo [AUDIO] FAILED - Intento !AUDIO_ATTEMPTS!/%MAX_RETRIES%
+    echo [AUDIO] Sin resultado - Intento !AUDIO_ATTEMPTS!/%MAX_RETRIES%
     goto RETRY_AUDIO
 )
 echo [AUDIO] FAILED - Max retries exceeded
@@ -158,11 +171,11 @@ set /a MIC_ATTEMPTS+=1
 start /wait "" "%APP_DIR%MicroTestCloud.exe"
 call :wait_for_result_file "MicroTest_*.txt" 5
 if exist MicroTest_*.txt (
-    echo [MICROPHONE] PASSED
+    echo [MICROPHONE] Reporte de microfono registrado
     goto SETUP_VOLUME
 )
 if !MIC_ATTEMPTS! LSS %MAX_RETRIES% (
-    echo [MICROPHONE] FAILED - Intento !MIC_ATTEMPTS!/%MAX_RETRIES%
+    echo [MICROPHONE] Sin reporte - Intento !MIC_ATTEMPTS!/%MAX_RETRIES%
     goto RETRY_MICROPHONE
 )
 echo [MICROPHONE] FAILED - Max retries exceeded
@@ -174,9 +187,10 @@ if /i "%RUN_LEVEL%"=="0" (
     echo [LEVELS] Omitido - el modelo "!DEVICE_NAME!" no es familia HD/IE.
     goto GENERATE_RESULTS
 )
+rem LevelTest aplica LEVEL_VOLUME a la salida que elige el operador
+rem y lo baja solo si la senal satura el E.A.R.S.
 set "LEVEL_VOLUME=85"
-echo Configurando volumen a !LEVEL_VOLUME!%% antes de la prueba de nivel...
-"%APP_DIR%VolumeHelper.exe" !LEVEL_VOLUME! >nul 2>&1 || echo No se pudo configurar volumen.
+echo Volumen de la prueba de nivel: !LEVEL_VOLUME!%%
 
 :TEST_LEVELS
 set /a LEVELS_ATTEMPTS=0
@@ -185,11 +199,11 @@ set /a LEVELS_ATTEMPTS+=1
 start /wait "" "%APP_DIR%LevelTest.exe"
 timeout /t %RETRY_DELAY% /nobreak >nul
 if exist results.json (
-    echo [LEVELS] PASSED
+    echo [LEVELS] Medicion registrada
     goto GENERATE_RESULTS
 )
 if !LEVELS_ATTEMPTS! LSS %MAX_RETRIES% (
-    echo [LEVELS] FAILED - Intento !LEVELS_ATTEMPTS!/%MAX_RETRIES%
+    echo [LEVELS] Sin medicion - Intento !LEVELS_ATTEMPTS!/%MAX_RETRIES%
     goto RETRY_LEVELS
 )
 echo [LEVELS] FAILED - Max retries exceeded
@@ -221,12 +235,24 @@ echo %diff_min% > diferencia_minutos.txt
 set "UPLOAD_FAILED="
 python "%ROOT%scripts\converter.py"
 if errorlevel 1 set "UPLOAD_FAILED=1"
+if errorlevel 2 set "UPLOAD_FAILED=2"
 
 echo Limpiando dispositivos Bluetooth...
 powershell -NoProfile -Command "$mac = ($env:DEVICE_MAC -replace '[^0-9A-Fa-f]',''); if ($mac.Length -eq 12) { $ErrorActionPreference = 'SilentlyContinue'; Get-PnpDevice -Class Bluetooth | Where-Object { $_.InstanceId -match $mac } | Remove-PnpDevice -Confirm:$false }" >nul 2>&1
 
 powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%show_bluetooth.ps1" -Mode disconnect
 
+if "%UPLOAD_FAILED%"=="2" (
+    echo.
+    echo ************************************************************
+    echo  ATENCION: el servidor RECHAZO el resultado de esta unidad.
+    echo  Quedo en pendientes\rechazados y NO se reintenta solo.
+    echo  Avise al supervisor.
+    echo ************************************************************
+    pause
+    popd
+    exit /b 9
+)
 if defined UPLOAD_FAILED (
     echo.
     echo ************************************************************
@@ -260,8 +286,9 @@ exit /b %ABORT_CODE%
 set "MODEL_IS_RS=NO"
 for /f %%r in ('powershell -NoProfile -Command "if ((($env:DEVICE_NAME) -replace '[^A-Za-z0-9]','').ToUpper().StartsWith('RS')) { 'YES' } else { 'NO' }"') do set "MODEL_IS_RS=%%r"
 if /i "!MODEL_IS_RS!"=="YES" (set "VOLUME_PCT=95") else (set "VOLUME_PCT=85")
-echo Configurando volumen a !VOLUME_PCT!%% antes de la prueba de audio...
-"%APP_DIR%VolumeHelper.exe" !VOLUME_PCT! >nul 2>&1 || echo No se pudo configurar volumen.
+rem AudioTest aplica AUDIO_VOLUME a la salida que elige el operador.
+set "AUDIO_VOLUME=!VOLUME_PCT!"
+echo Volumen de la prueba de audio: !VOLUME_PCT!%%
 exit /b 0
 
 :detect_level_test

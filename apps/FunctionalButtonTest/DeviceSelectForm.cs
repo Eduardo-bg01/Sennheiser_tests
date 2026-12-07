@@ -56,7 +56,7 @@ namespace BluetoothHeadphoneTest
         private string ModelTestHint()
         {
             if (comboJackModel?.SelectedItem is not string modelName)
-                return "Modelo del audífono (Jack):";
+                return "Elija el modelo del audífono (Jack):";
 
             var applicable = TestSession.BuildRecords(DeviceProfileRegistry.GetJackProfile(modelName))
                 .Where(r => r.IsApplicable)
@@ -166,10 +166,8 @@ namespace BluetoothHeadphoneTest
                 Location = new Point(8, 8)
             };
 
-            // El handler se engancha después: UpdateButtons() usa btnStart, que aún no existe.
-            if (comboJackModel.Items.Count > 0)
-                comboJackModel.SelectedIndex = 0;
-
+            // Sin modelo preseleccionado: un RS o IE probado como HD sigue otro flujo
+            // en run.bat. btnStart queda deshabilitado hasta elegir (UpdateButtons).
             comboJackModel.SelectedIndexChanged += (s, e) =>
             {
                 lblJackModel.Text = ModelTestHint();
@@ -346,9 +344,35 @@ namespace BluetoothHeadphoneTest
                 }
             }
 
+            else if (!ConfirmBluetoothModel(dev.Name))
+                return;
+
             SelectedDevice = dev;
             DialogResult = DialogResult.OK;
             Close();
+        }
+
+        // Un modelo no registrado no se prueba: sus botones serían una suposición.
+        private static bool ConfirmBluetoothModel(string name)
+        {
+            var profile = DeviceProfileRegistry.FindProfile(name, out bool exact);
+            if (profile == null)
+            {
+                MessageBox.Show(
+                    $"El modelo \"{name}\" no está registrado en esta estación.\n\n" +
+                    "No se puede probar. Avise al supervisor para darlo de alta.",
+                    "Modelo no registrado", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+            if (exact)
+                return true;
+
+            var tests = TestSession.BuildRecords(profile).Where(r => r.IsApplicable).Select(r => r.Name);
+            return MessageBox.Show(
+                $"\"{name}\" no coincide exactamente con un modelo registrado.\n\n" +
+                $"Se probará como \"{profile.ModelName}\": {string.Join(", ", tests)}.\n\n" +
+                "¿Es ese el modelo de la unidad? Si no lo es, presione No y avise al supervisor.",
+                "Confirmar modelo", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
         }
 
         private void ListDevices_DrawItem(object sender, DrawItemEventArgs e)

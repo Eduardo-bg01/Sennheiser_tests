@@ -32,6 +32,14 @@ namespace HeadPhoneTest2
         // Mismos umbrales que scripts/getFinalResults.py (test_pipeline.py lo verifica).
         private const double ClipPeakDbfs = -0.1;
         private const double DeadChannelDbfs = -100;
+        private const double BalanceDbHdIe = 2;
+        private const double BalanceDbOther = 3;
+        // = SIGNAL_MIN_DBFS de db_chart.py: un ambiente mas fuerte tapa la senal.
+        private const double AmbientMaxDbfs = -30;
+        private const int MinLevelVolume = 40;
+        private const string DevicesFile = "leveltest_dispositivos.txt";
+        private int levelVolume = VolumeFromEnv("LEVEL_VOLUME", 85);
+        private int noSignalStrikes;
         private int seconds3;
 
         private System.Windows.Forms.Timer timer;
@@ -97,6 +105,12 @@ namespace HeadPhoneTest2
             Application.Exit();
         }
 
+        // Entrada y salida usadas la ultima vez en esta estacion (linea 1 y 2).
+        private static string[] RememberedDevices()
+        {
+            try { return File.ReadAllLines(DevicesFile); } catch { return Array.Empty<string>(); }
+        }
+
         private void LoadInputDevices()
         {
             comboBoxIn.Items.Clear();
@@ -106,33 +120,47 @@ namespace HeadPhoneTest2
             {
                 var deviceInfo = WaveIn.GetCapabilities(i);
                 comboBoxIn.Items.Add(deviceInfo.ProductName);
-                // Prefer E.A.R.S microphone
                 if (earsIndex == -1 && deviceInfo.ProductName.IndexOf("E.A.R.S", StringComparison.OrdinalIgnoreCase) >= 0)
                     earsIndex = i;
             }
 
-            if (comboBoxIn.Items.Count > 0)
-                comboBoxIn.SelectedIndex = earsIndex >= 0 ? earsIndex : 0;
+            int remembered = comboBoxIn.Items.IndexOf(RememberedDevices().ElementAtOrDefault(0) ?? "");
+            comboBoxIn.SelectedIndex = remembered >= 0 ? remembered : earsIndex;
         }
 
         private void LoadOutputDevices()
         {
             comboBoxOut.Items.Clear();
 
-            int btIndex = -1;
             for (int i = 0; i < WaveOut.DeviceCount; i++)
-            {
-                var deviceInfo = WaveOut.GetCapabilities(i);
-                comboBoxOut.Items.Add(deviceInfo.ProductName);
-                // Prefer Bluetooth headphones (MOMENTUM, E.A.R.S, etc.)
-                if (btIndex == -1 && (deviceInfo.ProductName.IndexOf("Bluetooth", StringComparison.OrdinalIgnoreCase) >= 0
-                    || deviceInfo.ProductName.IndexOf("MOMENTUM", StringComparison.OrdinalIgnoreCase) >= 0
-                    || deviceInfo.ProductName.IndexOf("E.A.R.S", StringComparison.OrdinalIgnoreCase) >= 0))
-                    btIndex = i;
-            }
+                comboBoxOut.Items.Add(WaveOut.GetCapabilities(i).ProductName);
 
-            if (comboBoxOut.Items.Count > 0)
-                comboBoxOut.SelectedIndex = btIndex >= 0 ? btIndex : 0;
+            // Sin adivinar: la salida del jack cambia por estacion. Si no hay una
+            // recordada el operador la elige una vez (btnNext no deja seguir sin ella).
+            comboBoxOut.SelectedIndex = comboBoxOut.Items.IndexOf(RememberedDevices().ElementAtOrDefault(1) ?? "");
+        }
+
+        private static int VolumeFromEnv(string name, int fallback) =>
+            int.TryParse(Environment.GetEnvironmentVariable(name), out int v) && v is > 0 and <= 100 ? v : fallback;
+
+        // VolumeHelper ajusta el volumen del dispositivo por nombre; false si no pudo.
+        private static bool SetDeviceVolume(int percent, string deviceName)
+        {
+            string helperPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "VolumeHelper.exe");
+            if (!File.Exists(helperPath))
+                return false;
+            try
+            {
+                var psi = new ProcessStartInfo { FileName = helperPath, UseShellExecute = false, CreateNoWindow = true };
+                psi.ArgumentList.Add(percent.ToString());
+                psi.ArgumentList.Add(deviceName);
+                using var process = Process.Start(psi);
+                return process != null && process.WaitForExit(15000) && process.ExitCode == 0;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private void Form1_Load(object sender, EventArgs e)
@@ -142,7 +170,7 @@ namespace HeadPhoneTest2
             pictureBox1.Image = null;
             pictureBox1.Visible = false;
             ApplyProfessionalLayout();
-            hideVolume = IsNoVolumeModel();
+            hideVolume = IsHdIeModel();
             ApplyVolumeVisibility();
 
             calibrationMode = Environment.GetEnvironmentVariable("CALIBRATION") == "1";
@@ -154,14 +182,16 @@ namespace HeadPhoneTest2
             }
         }
 
-        private bool IsNoVolumeModel()
+        // Misma regla que run.bat y getFinalResults.py: (HD|IE) seguido de un digito.
+        // Sin nombre se aplica la regla estricta de HD/IE.
+        private static bool IsHdIeModel()
         {
             string device = Environment.GetEnvironmentVariable("DEVICE_NAME") ?? "";
-            string norm = new string(device.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
-            // "hdr175" empieza con "hd" pero nunca llega aqui: LevelTest solo
-            // se ejecuta si DEVICE_NAME cumple (HD|IE)[0-9] en run.bat.
-            return norm.StartsWith("hd") || norm.StartsWith("ie");
+            string norm = new string(device.ToUpperInvariant().Where(char.IsLetterOrDigit).ToArray());
+            return norm.Length == 0 || System.Text.RegularExpressions.Regex.IsMatch(norm, "(HD|IE)[0-9]");
         }
+
+        private double BalanceLimitDb => hideVolume ? BalanceDbHdIe : BalanceDbOther;
 
         private void ApplyVolumeVisibility()
         {
@@ -178,8 +208,21 @@ namespace HeadPhoneTest2
             if (step == 0)
             {
                 // Seleccion de dispositivos.
+                if (comboBoxIn.SelectedIndex < 0 || (!calibrationMode && comboBoxOut.SelectedIndex < 0))
+                {
+                    MessageBox.Show(this,
+                        "Seleccione la entrada (E.A.R.S.) y la salida donde está conectado el audífono.",
+                        "Dispositivos", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
                 inputIndex = comboBoxIn.SelectedIndex;
                 outputIndex = comboBoxOut.SelectedIndex;
+                try
+                {
+                    string output = comboBoxOut.SelectedItem as string ?? RememberedDevices().ElementAtOrDefault(1) ?? "";
+                    File.WriteAllLines(DevicesFile, new[] { (string)comboBoxIn.SelectedItem, output });
+                }
+                catch { }
                 content1.Visible = false;
 
                 btnNext.BackColor = Color.FromArgb(80, SystemColors.InactiveCaption);
@@ -206,9 +249,14 @@ namespace HeadPhoneTest2
                     return;
                 }
 
-                MMDeviceEnumerator enumerator = new MMDeviceEnumerator();
-                MMDevice device = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
-                //device.AudioEndpointVolume.MasterVolumeLevelScalar = 0.5f;
+                string outputName = (string)comboBoxOut.SelectedItem;
+                if (!SetDeviceVolume(levelVolume, outputName))
+                {
+                    MessageBox.Show(this,
+                        $"No se pudo ajustar el volumen de \"{outputName}\".\r\n\r\n" +
+                        $"Póngalo manualmente en {levelVolume}% (sin silencio) y presione Aceptar.",
+                        "Volumen", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
 
                 currentTimer = 2;
                 seconds2 = 40;
@@ -299,6 +347,11 @@ namespace HeadPhoneTest2
                 string dead = DeadChannels(left.dbfs, right.dbfs);
                 if (dead != null)
                     throw new Exception(NoSignalMessage(dead));
+                double loudest = Math.Max(left.dbfs, right.dbfs);
+                if (loudest > AmbientMaxDbfs)
+                    throw new Exception(
+                        $"El ambiente es demasiado ruidoso ({Math.Round(loudest, 2)} dBFS, máximo {AmbientMaxDbfs} dBFS).\r\n" +
+                        "Apague música o ruido cercano, revise la ganancia del E.A.R.S. y repita la calibración.");
 
                 var payload = new
                 {
@@ -355,6 +408,7 @@ namespace HeadPhoneTest2
 
         void startRecording()
         {
+            waveIn.DeviceNumber = inputIndex;
             waveIn.WaveFormat = new WaveFormat(44100, 16, 2);
             writer = new WaveFileWriter("recorded.wav", waveIn.WaveFormat);
 
@@ -384,7 +438,7 @@ namespace HeadPhoneTest2
                 outputDevice.Stop();
                 outputDevice.Dispose();
 
-                outputDevice = new WaveOutEvent();
+                outputDevice = new WaveOutEvent { DeviceNumber = outputIndex };
                 if (audioTitle.StartsWith("audioSweep", StringComparison.OrdinalIgnoreCase))
                     outputDevice.PlaybackStopped += stopActions;
 
@@ -490,14 +544,50 @@ namespace HeadPhoneTest2
                 string dead = DeadChannels(level_left, level_right);
                 if (dead != null)
                 {
-                    try { File.Delete("results.json"); } catch { }
-                    this.Invoke(() =>
-                    {
-                        MessageBox.Show(this, NoSignalMessage(dead) + "\r\n\r\nLa unidad NO fue evaluada. Corrija y repita la medición.",
-                            "Sin señal del E.A.R.S.", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                        Reset();
-                    });
+                    DiscardAndRepeat(NoSignalMessage(dead), "Sin señal del E.A.R.S.", MessageBoxIcon.Error);
                     return;
+                }
+
+                // Saturar el E.A.R.S. es un ajuste del banco (volumen/ganancia), no un
+                // defecto de la unidad: se baja el volumen y se repite.
+                if (peak >= ClipPeakDbfs)
+                {
+                    bool lowered = levelVolume > MinLevelVolume;
+                    if (lowered)
+                        levelVolume = Math.Max(MinLevelVolume, levelVolume - 10);
+                    DiscardAndRepeat(lowered
+                        ? $"La señal saturó el E.A.R.S. (pico {Math.Round(peak, 2)} dBFS).\r\nSe bajó el volumen a {levelVolume}%."
+                        : $"La señal sigue saturando el E.A.R.S. con el volumen al {levelVolume}%.\r\nRevise la ganancia del E.A.R.S. y avise al supervisor.",
+                        "Señal saturada", MessageBoxIcon.Warning);
+                    return;
+                }
+
+                // Solo ruido ambiente: audífono mal colocado, desconectado o en otra salida.
+                // A la segunda vez el operador decide si es falla de la unidad.
+                if (signal_present != true)
+                {
+                    noSignalStrikes++;
+                    string why = string.IsNullOrWhiteSpace(signal_reason) ? "" : "\r\nMotivo: " + signal_reason;
+                    bool recordFail = false;
+                    if (noSignalStrikes >= 2)
+                    {
+                        recordFail = (DialogResult)this.Invoke(() => MessageBox.Show(this,
+                            "Segunda medición sin audio del audífono." + why + "\r\n\r\n" +
+                            "¿Está bien colocado en el E.A.R.S. y conectado a la salida seleccionada?\r\n\r\n" +
+                            "Sí = registrar la unidad como FALLA.\r\nNo = corregir y repetir.",
+                            "Sin audio", MessageBoxButtons.YesNo, MessageBoxIcon.Question)) == DialogResult.Yes;
+                    }
+                    if (!recordFail)
+                    {
+                        DiscardAndRepeat("No se detectó el audio del audífono en el E.A.R.S." + why + "\r\n" +
+                            "Revise que esté bien colocado y conectado a la salida seleccionada.",
+                            "Sin audio", MessageBoxIcon.Warning);
+                        return;
+                    }
+                }
+                else
+                {
+                    noSignalStrikes = 0;
                 }
 
                 this.Invoke(() =>
@@ -512,7 +602,7 @@ namespace HeadPhoneTest2
                     btnRepeat.Left = (panel12.Width - btnRepeat.Width) / 2;
                     btnRepeat.Top = (panel12.Height - btnRepeat.Height) / 2;
 
-                    bool balancePass = level_diff <= 2;
+                    bool balancePass = level_diff <= BalanceLimitDb;
                     balanceImg.Image = balancePass ? Properties.Resources.check : Properties.Resources.x;
                     balanceDetails.ForeColor = balancePass ? TextPrimary : Danger;
                     if (!balancePass)
@@ -552,33 +642,31 @@ namespace HeadPhoneTest2
                         clippingDetails.Text += "\nVolumen excesivo (clipping)";
                     }
 
-                    // ponytail: for no-volume models hide banner only when balance+clipping both pass (volume-only ignore)
-                    if (signal_present == false)
+                    // Solo queda visible si el operador registró la falla por falta de audio.
+                    signalWarnLabel.Visible = signal_present != true;
+                    if (signalWarnLabel.Visible)
                     {
-                        bool suppressForNoVolume = hideVolume && balancePass && clippingPass;
-                        if (suppressForNoVolume)
-                        {
-                            signalWarnLabel.Visible = false;
-                        }
-                        else
-                        {
-                            string baseMsg = "Parece que no se está detectando suficiente audio.\r\nAsegúrese de que los audífonos estén reproduciendo sonido.";
-                            signalWarnLabel.Text = string.IsNullOrWhiteSpace(signal_reason) ? baseMsg : baseMsg + "\r\nMotivo: " + signal_reason;
-                            signalWarnLabel.Visible = true;
-                        }
-                    }
-                    else
-                    {
-                        signalWarnLabel.Visible = false;
+                        string baseMsg = "No se detectó audio del audífono: registrado como FALLA.";
+                        signalWarnLabel.Text = string.IsNullOrWhiteSpace(signal_reason) ? baseMsg : baseMsg + "\r\nMotivo: " + signal_reason;
                     }
                 });
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Error ejecutando el script: " + ex.Message);
+                DiscardAndRepeat("Error al analizar la grabación: " + ex.Message, "Error de prueba", MessageBoxIcon.Error);
             }
+        }
 
-
+        // Medición que no sirve para juzgar la unidad: no queda results.json y se repite.
+        private void DiscardAndRepeat(string message, string title, MessageBoxIcon icon)
+        {
+            try { File.Delete("results.json"); } catch { }
+            this.Invoke(() =>
+            {
+                MessageBox.Show(this, message + "\r\n\r\nLa unidad NO fue evaluada. Corrija y repita la medición.",
+                    title, MessageBoxButtons.OK, icon);
+                Reset();
+            });
         }
 
         private static string DeadChannels(double left, double right)
@@ -653,9 +741,7 @@ namespace HeadPhoneTest2
         private void EvaluateResults(string jsonFile)
         {
             if (!File.Exists(jsonFile))
-            {
-                MessageBox.Show("No existe el archivo de resultados.json", "Error de preuba", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
+                throw new InvalidOperationException("db_chart.py no generó " + jsonFile);
 
             string jsonText = File.ReadAllText(jsonFile);
             MeasurementsResult result = JsonSerializer.Deserialize<MeasurementsResult>(jsonText);
@@ -664,9 +750,7 @@ namespace HeadPhoneTest2
             var right = result.measurements.FirstOrDefault(m => m.channel == "Right");
 
             if (left == null || right == null)
-            {
-                MessageBox.Show("No existe el archivo de resultados.json", "Error de preuba", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            }
+                throw new InvalidOperationException(jsonFile + " no contiene mediciones de ambos canales");
 
             level_left = left.dbfs;
             level_right = right.dbfs;

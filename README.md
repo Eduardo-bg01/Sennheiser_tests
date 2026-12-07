@@ -74,8 +74,9 @@ ambient noise" detectable automatically.
   }
   ```
 - **Force a recalibration** any time (bench moved, hardware swapped): delete `calibracion.txt`.
-- If calibration is cancelled or fails, testing continues with fixed thresholds only.
-  A calibration with no signal on a channel (E.A.R.S. unplugged) is refused.
+- If calibration is cancelled or refused, `run.bat` stops (code 8): there is no
+  testing without today's baseline. It is refused when a channel has no signal
+  (E.A.R.S. unplugged) or the room is louder than -30 dBFS (music, mic gain).
 
 > The baseline is written by LevelTest running with `CALIBRATION=1`; run.bat sets
 > this automatically. Do not launch it manually unless you know why.
@@ -91,7 +92,7 @@ computes per channel:
 | Crest factor | `peak_dbfs − dbfs` | sparse clicks over silence (ambient shape) |
 | Absolute floor | `dbfs` | dead rig / silent capture |
 
-The unit **fails** `deteccion_senal` when ANY channel trips one of:
+The measurement has **no signal** when ANY channel trips one of:
 
 | Check | Threshold | Constant |
 |---|---|---|
@@ -102,11 +103,11 @@ The unit **fails** `deteccion_senal` when ANY channel trips one of:
 Thresholds live at the top of `scripts/db_chart.py`. They are provisional —
 calibrate them against known-good units after a week of real data.
 
-On failure the operator sees a red banner on the LevelTest results screen:
-*"Parece que no se está detectando suficiente audio. Asegúrese de que los
-audífonos estén reproduciendo sonido."*
-
-For models without a volume check (HD 400U, HD 550/560S/569/599/600/650/660S, IE* — see `volume` row below) the banner is suppressed when both `balance` and `clipping` pass; it is still shown if either `balance` or `clipping` fails. Volume level numbers (`I: … | D: …`) remain visible but without a pass/fail icon.
+No signal usually means the headphone is not seated, not plugged in, or plays
+on another output, so LevelTest discards the measurement and asks the operator
+to fix it and repeat. On the second no-signal measurement in a row it asks
+whether the headphone is really seated and connected: **Sí** keeps the
+measurement and the unit fails `deteccion_senal`; **No** discards it again.
 
 A sanity warning is printed if the ambient baseline itself is louder than
 −30 dBFS (background music, mic gain too high, or a bad E.A.R.S. connection).
@@ -154,10 +155,10 @@ RS models test several inputs in one session; the file is `True` only if
 | `distorsion` | hearingPassResults.txt | PASS / FAIL / N/A |
 | `audio_fail` | derived | present only when `distorsion == FAIL` |
 | `left_dbfs`, `left_peak`, `right_dbfs`, `right_peak` | results.json | numbers |
-| `balance` | \|L−R\| ≤ 2 dB | PASS / FAIL |
+| `balance` | \|L−R\| ≤ 2 dB (HD/IE), ≤ 3 dB (other models) | PASS / FAIL |
 | `volume` | −30 ≤ dbfs ≤ −10 (N/A for HD 400U, HD 550/560S/569/599/600/650/660S and IE*; values still displayed without a pass/fail icon) | PASS / FAIL / N/A |
-| `clipping` | peak ≤ 0 dBFS | PASS / FAIL |
-| `deteccion_senal` | results.json `signal_present` | PASS / FAIL |
+| `clipping` | peak < -0.1 dBFS | PASS / FAIL |
+| `deteccion_senal` | results.json `signal_present` + operator verdict | PASS / FAIL |
 | `bluetooth`, `play_pausa`, `anterior`, `siguiente`, `subir_volumen`, `bajar_volumen` | Prueba_*.txt | PASS / FAIL / N/A |
 | `resultado_mic` | MicroTest_*.txt | PASS / FAIL / N/A |
 | `StartTime`, `EndTime` | tiempo1/tiempo2.txt | UTC timestamps |
@@ -177,14 +178,38 @@ FAIL, and no `results.json` is a FAIL when LevelTest ran for the model
 
 | Check | FAIL when |
 |---|---|
-| `balance` | Left and right differ by more than 2 dB. |
+| `balance` | Left and right differ by more than **2 dB** for HD/IE models, **3 dB** for any other model. The family rule is the same as run.bat's: `(HD|IE)` followed by a digit in the model name. A report without a model name gets the 2 dB limit. |
 | `clipping` | Peak is at or above **-0.1 dBFS** (recorded audio cannot exceed 0 dBFS, so near full scale means it was cut off). |
-| `deteccion_senal` | Operator rejected the audio, or a channel is missing or at/below **-100 dBFS** (no signal at all; room noise is about -52). |
+| `deteccion_senal` | Operator rejected the audio, the operator confirmed "no audio" twice in LevelTest (`signal_present` false or missing), or a channel is missing or at/below **-100 dBFS**. |
 
-A channel at or below -100 dBFS means the E.A.R.S. is unplugged, off or not
-selected. LevelTest discards that measurement, tells the operator to fix it and
-repeat, and the daily calibration refuses to save. The FAIL in
-`getFinalResults.py` only applies if such data reaches it anyway.
+Bench problems never become a unit verdict. LevelTest discards the measurement
+(no `results.json`), tells the operator what to fix, and repeats when:
+
+- a channel is at or below -100 dBFS: the E.A.R.S. is unplugged, off or not selected;
+- the peak reaches -0.1 dBFS: the E.A.R.S. was overloaded. LevelTest lowers the
+  volume by 10 points (down to 40%) and asks for a repeat. IE models are up to
+  26 dB more sensitive than HD 600-class models, so this is expected for them;
+- there is no signal (see above), until the operator confirms it on the second try.
+
+The FAIL rules in `getFinalResults.py` only apply if such data reaches it anyway.
+
+### Audio devices and volume
+
+- LevelTest records from the input and plays to the output chosen on its first
+  screen, and remembers both in `leveltest_dispositivos.txt`. With no remembered
+  output the operator must pick one.
+- `run.bat` decides the volume per model (`AUDIO_VOLUME`: 85%, RS 95%;
+  `LEVEL_VOLUME`: 85%). AudioTest and LevelTest apply it with
+  `VolumeHelper.exe <percent> "<device name>"` to the output they play to, not
+  to the Windows default device. If that fails the operator is asked to set it by hand.
+
+### Model selection
+
+- Jack: no model is preselected; *Iniciar* stays disabled until one is chosen.
+- Bluetooth/USB: a name that matches a registered model exactly starts the test.
+  A name that only contains a registered model (for example a renamed device)
+  asks the operator to confirm the model and its button list. A name that
+  matches nothing is refused: register the model in `Deviceprofileregistry.cs`.
 
 ### When run.bat stops
 
@@ -197,7 +222,16 @@ registered; fix the cause and test the unit again.
 `converter.py` saves the XML to `pendientes\<serial>_<time>.xml` and exits with
 code 1. `run.bat` shows a warning, pauses, and exits with code 7. At the start of
 the next run, every file in `pendientes\` is uploaded again and deleted once
-it succeeds. If `getFinalResults.py` fails, `run.bat` stops with code 6 and the
+it succeeds.
+
+If the server refuses the record itself (HTTP 400, 413, 415 or 422), resending
+cannot help: the XML goes to `pendientes\rechazados\`, `converter.py` exits
+with code 2 and `run.bat` stops with code 9. Every run warns while that folder
+has files. 401, 403, 404, 408, 429 and 5xx are treated as station or server
+problems and stay pending.
+
+Every server reply is appended to `subidas.log`. The service's success body is
+not documented, so for now any HTTP 2xx counts as uploaded. If `getFinalResults.py` fails, `run.bat` stops with code 6 and the
 unit is **not** registered: retest it.
 
 ## Scripts
@@ -289,3 +323,6 @@ converter saves the XML but skips the upload with a warning.
 | Unit uploaded as FAIL unexpectedly | Inspect `final_results.json`: some subtest is exactly `FAIL` (including `deteccion_senal` / `audio_fail`). |
 | Upload status: FAILED (no endpoint) | Set `endpoint` in `scripts/config.json` or `AZURE_API_ENDPOINT`. |
 | Files piling up in `pendientes\` | Station cannot reach the API. They upload automatically once it can. |
+| Files in `pendientes\rechazados\` | The server refused those records. Check `subidas.log` for its answer before resending. |
+| "Modelo no registrado" | The Bluetooth/USB name matches no model in `Deviceprofileregistry.cs`. Add it there. |
+| LevelTest "Señal saturada" at 40% | E.A.R.S. input gain too high. |

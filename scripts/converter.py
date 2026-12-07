@@ -1,4 +1,5 @@
 import json
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 import argparse
@@ -8,6 +9,12 @@ import sys
 from pathlib import Path
 
 PENDING_DIR = Path('pendientes')
+# The server refused the record itself: resending the same XML can't succeed.
+REJECTED_DIR = PENDING_DIR / 'rechazados'
+UPLOAD_LOG = Path('subidas.log')
+# Only these mean "this XML is wrong". 401/403/404/408/429 are station or
+# server problems, so those records stay pending and are retried.
+REJECT_CODES = {400, 413, 415, 422}
 
 def load_config():
     cfg = {}
@@ -137,23 +144,47 @@ def save(xml_str,path):
     with open(path,'w',encoding='utf-8') as f:
         f.write(xml_str)
 
-def upload(xml_str):
-    """Return None on success, or the error text."""
+def log_upload(what, detail):
+    """Keep every server answer: what a successful reply looks like is not documented."""
+    try:
+        stamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        with UPLOAD_LOG.open('a', encoding='utf-8') as f:
+            f.write(f'{stamp} {what} {" ".join(str(detail).split())[:500]}\n')
+    except OSError:
+        pass
+
+def upload(xml_str, label=''):
+    """Return (status, detail); status is 'ok', 'retry' or 'rejected'."""
     if not API_ENDPOINT:
-        return 'no API endpoint configured (see config.json)'
+        return 'retry', 'no API endpoint configured (see config.json)'
     headers = {'Content-Type':'application/xml'}
     req = urllib.request.Request(API_ENDPOINT, data=xml_str.encode('utf-8'), headers=headers, method='POST')
     try:
         with urllib.request.urlopen(req, timeout=15) as r:
-            r.read()
-            return None
+            body = r.read().decode('utf-8', errors='replace')
+            log_upload(f'{label} HTTP {r.status}', body)
+            return 'ok', body
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode('utf-8', errors='replace')
+        log_upload(f'{label} HTTP {exc.code}', body)
+        status = 'rejected' if exc.code in REJECT_CODES else 'retry'
+        return status, f'HTTP {exc.code}: {" ".join(body.split())[:300]}'
     except Exception as exc:
-        return str(exc)
+        log_upload(f'{label} ERROR', exc)
+        return 'retry', str(exc)
 
-def save_pending(xml_str, serial):
-    PENDING_DIR.mkdir(exist_ok=True)
+def free_path(folder, name):
+    """folder/name, numbered if taken: a saved record is never overwritten."""
+    folder.mkdir(parents=True, exist_ok=True)
+    path, stem, n = folder / name, Path(name).stem, 1
+    while path.exists():
+        path = folder / f'{stem}_{n}.xml'
+        n += 1
+    return path
+
+def save_pending(xml_str, serial, folder=PENDING_DIR):
     stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-    path = PENDING_DIR / f'{serial or "sin_serial"}_{stamp}.xml'
+    path = free_path(folder, f'{serial or "sin_serial"}_{stamp}.xml')
     save(xml_str, path)
     return path
 
@@ -161,13 +192,16 @@ def retry_pending():
     """Upload XMLs left by earlier failed runs. Returns the number still pending."""
     left = 0
     for path in sorted(PENDING_DIR.glob('*.xml')):
-        error = upload(path.read_text(encoding='utf-8'))
-        if error is None:
+        status, detail = upload(path.read_text(encoding='utf-8'), path.name)
+        if status == 'ok':
             path.unlink()
             print(f'Subido: {path.name}')
+        elif status == 'rejected':
+            path.replace(free_path(REJECTED_DIR, path.name))
+            print(f'RECHAZADO por el servidor: {path.name} ({detail}). Movido a {REJECTED_DIR}.')
         else:
             left += 1
-            print(f'Sigue pendiente: {path.name} ({error})')
+            print(f'Sigue pendiente: {path.name} ({detail})')
     return left
 
 def run():
@@ -192,13 +226,20 @@ def run():
         save(xml_str, args.output)
 
     if not args.no_upload:
-        error = upload(xml_str)
-        if error is None:
+        serial = data.get('serial')
+        status, detail = upload(xml_str, serial or '')
+        if status == 'ok':
             print('Upload status: OK')
+        elif status == 'rejected':
+            path = save_pending(xml_str, serial, REJECTED_DIR)
+            print('Upload status: REJECTED')
+            print('Upload error:', detail)
+            print('Guardado (no se reintenta):', path)
+            sys.exit(2)
         else:
-            path = save_pending(xml_str, data.get('serial'))
+            path = save_pending(xml_str, serial)
             print('Upload status: FAILED')
-            print('Upload error:', error)
+            print('Upload error:', detail)
             print('Guardado para reintentar:', path)
             sys.exit(1)
 

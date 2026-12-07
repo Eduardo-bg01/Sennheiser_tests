@@ -58,11 +58,14 @@ def all_rows(value="PASS", **overrides):
     return [(n, overrides.get(getFinalResults.BT_FIELDS[n], value)) for n in BT_ROWS]
 
 
-def results_json(left=-20.0, right=-20.5, left_peak=-3.0, right_peak=-3.5):
-    return json.dumps({"measurements": [
+def results_json(left=-20.0, right=-20.5, left_peak=-3.0, right_peak=-3.5, signal=True):
+    data = {"measurements": [
         {"channel": "Left", "dbfs": left, "peak_dbfs": left_peak},
         {"channel": "Right", "dbfs": right, "peak_dbfs": right_peak},
-    ], "signal_present": True, "signal_reason": ""})
+    ], "signal_reason": ""}
+    if signal is not None:
+        data["signal_present"] = signal
+    return json.dumps(data)
 
 
 def run_station(tmp, files, args=("--some",)):
@@ -82,9 +85,9 @@ def run_station(tmp, files, args=("--some",)):
     return 0, data, root.find("./ns0:xDoc/record/Result", NS).text
 
 
-def unit(rows=None, hearing="True", serial="0364031120", **extra):
+def unit(rows=None, hearing="True", serial="0364031120", device="Momentum 4", **extra):
     files = {"serial.txt": serial, "hearingPassResults.txt": hearing,
-             "Prueba_Momentum 4_20261207_1000.txt": button_report(rows or all_rows())}
+             "Prueba_Momentum 4_20261207_1000.txt": button_report(rows or all_rows(), device=device)}
     files.update(extra)
     return {k: v for k, v in files.items() if v is not None}
 
@@ -231,6 +234,8 @@ def test_station_levels(tmp):
         (results_json(left=-120, right=-119, left_peak=-110, right_peak=-110), req, "FAIL"),  # balanced but dead
         (results_json(right=-100), req, "FAIL"),                      # one channel dead
         (json.dumps({"measurements": [{"channel": "Left", "dbfs": -20, "peak_dbfs": -3}]}), req, "FAIL"),
+        (results_json(signal=False), req, "FAIL"),                    # operator confirmed: no audio
+        (results_json(signal=None), req, "FAIL"),                     # old file without the flag
         (None, req, "FAIL"),                                          # LevelTest required, no data
         (None, ("--some",), "PASS"),                                  # model without LevelTest
     ]
@@ -239,6 +244,26 @@ def test_station_levels(tmp):
         assert result == expected, (rj, args, data)
         if rj or "--require-levels" in args:
             assert data["volume"] == "N/A"
+
+
+def test_station_balance_limit_per_model(tmp):
+    """2 dB for HD/IE (and for a report without a model name), 3 dB for every other model."""
+    req = ("--some", "--require-levels")
+    for device, diff, expected in [
+        ("HD 550 / 560S / 569 / 599 / 600 / 650 / 660S2", 2.0, "PASS"),
+        ("HD 550 / 560S / 569 / 599 / 600 / 650 / 660S2", 2.5, "FAIL"),
+        ("IE 200 / 600 / 900", 2.5, "FAIL"),
+        ("Headphones (HD 400U)", 2.5, "FAIL"),
+        ("", 2.5, "FAIL"),
+        ("Momentum 4", 2.5, "PASS"),
+        ("Momentum 4", 3.0, "PASS"),
+        ("Momentum 4", 3.5, "FAIL"),
+        ("HDR 175", 2.5, "PASS"),
+        ("RS 195", 3.5, "FAIL"),
+    ]:
+        files = unit(device=device, **{"results.json": results_json(left=-20, right=-20 - diff)})
+        _, data, result = run_station(tmp, files, req)
+        assert result == expected, (device, diff, data)
 
 
 def test_station_from_recording(tmp):
@@ -277,19 +302,58 @@ LEVELTEST = REPO / "apps/pruebasAudifonos/LevelTest/HeadPhoneTest2/Form1.cs"
 
 def test_leveltest_thresholds_match_python(_):
     src = LEVELTEST.read_text(encoding="utf-8-sig")
-    clip = float(re.search(r"ClipPeakDbfs = (-?[\d.]+);", src).group(1))
-    dead = float(re.search(r"DeadChannelDbfs = (-?[\d.]+);", src).group(1))
-    assert (clip, dead) == (getFinalResults.CLIPPING_THRESHOLD, getFinalResults.DEAD_CHANNEL_DBFS)
-    assert "peak < ClipPeakDbfs" in src
+    const = lambda name: float(re.search(rf"{name} = (-?[\d.]+);", src).group(1))
+    assert const("ClipPeakDbfs") == getFinalResults.CLIPPING_THRESHOLD
+    assert const("DeadChannelDbfs") == getFinalResults.DEAD_CHANNEL_DBFS
+    assert const("BalanceDbHdIe") == getFinalResults.BALANCE_DB_HD_IE
+    assert const("BalanceDbOther") == getFinalResults.BALANCE_DB_OTHER
+    import db_chart
+    assert const("AmbientMaxDbfs") == db_chart.SIGNAL_MIN_DBFS
+    assert "level_diff <= BalanceLimitDb" in src and '"(HD|IE)[0-9]"' in src
 
 
-def test_leveltest_discards_measurement_without_signal(_):
+def test_leveltest_measures_with_the_chosen_devices(_):
+    """The dropdowns used to be ignored: recording took input 0, playback the Windows default."""
     src = LEVELTEST.read_text(encoding="utf-8-sig")
-    after_eval = src[src.index('EvaluateResults("results.json");'):]
-    guard = after_eval[:after_eval.index("ApplyVolumeVisibility")]
-    assert "DeadChannels(level_left, level_right)" in guard and 'File.Delete("results.json")' in guard
+    assert "waveIn.DeviceNumber = inputIndex;" in cs_method(src, "void startRecording()")
+    assert "new WaveOutEvent { DeviceNumber = outputIndex }" in src
+    assert "SetDeviceVolume(levelVolume, outputName)" in src
+    load_out = cs_method(src, "private void LoadOutputDevices()")
+    assert "MOMENTUM" not in load_out and "Bluetooth" not in load_out
+    start = cs_method(src, "private void btnNext_Click(")
+    assert start.index("comboBoxOut.SelectedIndex < 0") < start.index("outputIndex = comboBoxOut.SelectedIndex")
+
+
+def test_leveltest_bench_problems_record_no_verdict(_):
+    """Dead E.A.R.S., clipping and room noise are bench problems: results.json is discarded."""
+    src = LEVELTEST.read_text(encoding="utf-8-sig")
+    flow = cs_method(src, "void stopActions(")
+    show = flow.index("ApplyVolumeVisibility();")
+    for guard in ("DeadChannels(level_left, level_right)", "peak >= ClipPeakDbfs", "signal_present != true"):
+        at = flow.index(guard)
+        assert at < show and "DiscardAndRepeat(" in flow[at:show], guard
+    # Room noise only becomes a unit FAIL after the operator confirms it on the second try.
+    assert "noSignalStrikes >= 2" in flow and "MessageBoxButtons.YesNo" in flow
+    assert "DiscardAndRepeat(" in flow[flow.index("catch (Exception ex)"):]
+    discard = cs_method(src, "private void DiscardAndRepeat(")
+    assert 'File.Delete("results.json")' in discard and "Reset();" in discard
     calib = src[src.index("private void FinishCalibration()"):src.index('File.WriteAllText("calibracion.txt"')]
-    assert "DeadChannels(left.dbfs, right.dbfs)" in calib
+    assert "DeadChannels(left.dbfs, right.dbfs)" in calib and "loudest > AmbientMaxDbfs" in calib
+
+
+def test_audiotest_volume_goes_to_the_chosen_output(_):
+    src = (REPO / "apps/pruebasAudifonos/AudioTest/AudioTest/Form1.cs").read_text(encoding="utf-8-sig")
+    assert "SetPlaybackVolume(100)" not in src
+    assert 'GetEnvironmentVariable("AUDIO_VOLUME")' in src and "SetPlaybackVolume(volume, headphonesName)" in src
+    helper = (REPO / "tools/VolumeHelper/Program.cs").read_text(encoding="utf-8-sig")
+    assert "StartsWith(deviceName, StringComparison.OrdinalIgnoreCase)" in helper and "return 1;" in helper
+
+
+def test_jack_model_is_never_preselected(_):
+    src = cs_source("DeviceSelectForm.cs")
+    assert "comboJackModel.SelectedIndex = 0" not in src
+    assert "jackOk = !isJack || (comboJackModel.SelectedItem != null)" in src
+    assert "ConfirmBluetoothModel(dev.Name)" in cs_method(src, "private void TryStart()")
 
 
 def test_audiotest_bench_errors_record_no_verdict(_):
@@ -306,32 +370,62 @@ def converter_cli(work, endpoint, *args):
                           env={**os.environ, "AZURE_API_ENDPOINT": endpoint}, capture_output=True, text=True)
 
 
-def test_converter_upload_failure_is_kept_and_retried(tmp):
-    received = []
-
+def serve(codes, received):
+    """Local API that answers each POST with the next status code in codes."""
     class Api(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
             received.append(self.rfile.read(int(self.headers["Content-Length"])))
-            self.send_response(200)
+            code = codes.pop(0) if codes else 200
+            self.send_response(code)
             self.end_headers()
+            self.wfile.write(b"<ok/>" if code == 200 else b"bad record")
 
         def log_message(self, *_):
             pass
 
+    server = http.server.HTTPServer(("127.0.0.1", 0), Api)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_port}/api"
+
+
+def test_converter_upload_failure_is_kept_and_retried(tmp):
+    received = []
     (tmp / "final_results.json").write_text(json.dumps({"serial": "0364031120", "distorsion": "PASS"}))
     down = converter_cli(tmp, "http://127.0.0.1:9/api")
     pending = list((tmp / "pendientes").glob("0364031120_*.xml"))
     assert down.returncode == 1 and len(pending) == 1, down.stdout
 
-    server = http.server.HTTPServer(("127.0.0.1", 0), Api)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server, url = serve([503], received)
     try:
-        url = f"http://127.0.0.1:{server.server_port}/api"
+        busy = converter_cli(tmp, url, "--retry-pending")
+        assert busy.returncode == 1 and pending[0].exists(), busy.stdout   # 5xx: keep retrying
         retry = converter_cli(tmp, url, "--retry-pending")
         assert retry.returncode == 0 and not pending[0].exists(), retry.stdout
         assert b"<SerialNumber>0364031120</SerialNumber>" in received[0]
         assert converter_cli(tmp, url).returncode == 0
-        assert len(received) == 2
+        assert len(received) == 3
+    finally:
+        server.shutdown()
+    log = (tmp / "subidas.log").read_text(encoding="utf-8")
+    assert "HTTP 503 bad record" in log and "HTTP 200 <ok/>" in log
+
+
+def test_converter_rejected_record_is_set_aside(tmp):
+    """A 400 can't succeed on resend: keep the XML, stop retrying, exit 2 for run.bat."""
+    received = []
+    (tmp / "final_results.json").write_text(json.dumps({"serial": "0364031120", "distorsion": "PASS"}))
+    server, url = serve([400, 401, 400], received)
+    try:
+        first = converter_cli(tmp, url)
+        rejected = list((tmp / "pendientes" / "rechazados").glob("0364031120_*.xml"))
+        assert first.returncode == 2 and len(rejected) == 1, first.stdout
+        assert not list((tmp / "pendientes").glob("*.xml"))
+
+        auth = converter_cli(tmp, url)                 # 401 = station problem, stays pending
+        assert auth.returncode == 1 and len(list((tmp / "pendientes").glob("*.xml"))) == 1
+        moved = converter_cli(tmp, url, "--retry-pending")
+        assert moved.returncode == 0 and not list((tmp / "pendientes").glob("*.xml")), moved.stdout
+        assert len(list((tmp / "pendientes" / "rechazados").glob("*.xml"))) == 2
     finally:
         server.shutdown()
 
@@ -386,6 +480,26 @@ def test_run_bat_calibration_leaves_no_results(_):
     text = bat_text()
     block = text[text.index('set "CALIBRATION=1"'):text.index("Calibracion del dia vigente")]
     assert block.index("LevelTest.exe") < block.index("del /q results.json")
+    # Yesterday's file is removed first, so a refused calibration stops the run.
+    before = text[text.index('if "%CALIB_NEEDED%"=="1" ('):text.index('set "CALIBRATION=1"')]
+    assert "del /q calibracion.txt" in before
+    assert re.search(r'if not exist calibracion\.txt \(.*?set "ABORT_CODE=8"\s+goto ABORT', block, re.S)
+
+
+def test_run_bat_volume_belongs_to_the_apps(_):
+    """AudioTest/LevelTest set the volume on the output they play to; run.bat only passes it."""
+    text = bat_text()
+    assert 'set "AUDIO_VOLUME=!VOLUME_PCT!"' in text and 'set "LEVEL_VOLUME=85"' in text
+    calls = [l for l in text.splitlines() if "VolumeHelper.exe\" !" in l]
+    assert calls == [], calls
+
+
+def test_run_bat_reports_rejected_uploads(_):
+    text = bat_text().replace("\r\n", "\n")
+    assert 'if errorlevel 1 set "UPLOAD_FAILED=1"\nif errorlevel 2 set "UPLOAD_FAILED=2"' in text
+    assert re.search(r'if "%UPLOAD_FAILED%"=="2" \(.*?pause\s+popd\s+exit /b 9', text, re.S)
+    assert "if exist pendientes\\rechazados\\*.xml" in text
+    assert "PASSED" not in text.replace("[AUDIO] PASSED", "")
 
 
 def test_run_bat_stops_on_python_errors(_):
