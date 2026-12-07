@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+"""Self-checks for the per-shift station release (calibracion_turno.py).
+
+Run: python3 scripts/test_calibracion.py
+No frameworks, plain asserts. Exits non-zero on failure.
+"""
+import contextlib
+import csv
+import io
+import json
+import math
+import os
+import random
+import struct
+import sys
+import tempfile
+import traceback
+import wave
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import calibracion_turno as ct
+import db_chart
+
+RATE = ct.SAMPLE_RATE
+OFFSET = 122.0                      # spl_offset_db used by every test station
+DAY_SHIFT = datetime(2026, 12, 7, 9, 30)
+
+
+def station(tmp, **overrides):
+    """A configured station in tmp, with the real 860-2747 calibration files."""
+    cfg = {"estacion": "EST-01", "ears_serial": "860-2747", "golden_unit_id": "GU-01",
+           "spl_offset_db": OFFSET, "golden_volume_pct": 60} | overrides
+    (tmp / "config.json").write_text(json.dumps({"endpoint": "", "calibracion": cfg}), encoding="utf-8")
+    ct.CONFIG_DIRS = [tmp]
+    os.chdir(tmp)
+
+
+def amplitude_for_spl(spl, channel):
+    """Sine peak amplitude that the station reads as `spl` dB SPL on that channel."""
+    raw = ct.raw_at(ct.load_raw("860-2747", channel), ct.TONE_HZ)
+    dbfs = spl - OFFSET + raw
+    return math.sqrt(2) * 10 ** (dbfs / 20)
+
+
+def write_wav(path, left, right, rate=RATE, seconds=4.0):
+    n = int(rate * seconds)
+    frames = bytearray()
+    for i in range(n):
+        for gen in (left, right):
+            v = max(-1.0, min(1.0, gen(i, rate)))
+            frames += struct.pack("<h", int(v * 32767))
+    with wave.open(str(path), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(rate)
+        wf.writeframes(bytes(frames))
+    return path
+
+
+def tone(amp):
+    return lambda i, rate: amp * math.sin(2 * math.pi * ct.TONE_HZ * i / rate)
+
+
+def hiss(spl):
+    rnd = random.Random(3)
+    amp = 10 ** ((spl - OFFSET) / 20) * math.sqrt(3)   # uniform noise: rms = amp / sqrt(3)
+    return lambda i, rate: rnd.uniform(-amp, amp)
+
+
+def silence(i, rate):
+    return 0.0
+
+
+def recordings(tmp, noise=30.0, golden_l=81.0, golden_r=81.0, rate=RATE):
+    write_wav(tmp / "ruido.wav", hiss(noise), hiss(noise), rate=rate)
+    write_wav(tmp / "golden_l.wav", tone(amplitude_for_spl(golden_l, "L")), silence, rate=rate)
+    write_wav(tmp / "golden_r.wav", silence, tone(amplitude_for_spl(golden_r, "R")), rate=rate)
+
+
+def run(*args, now=DAY_SHIFT):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = ct.main(list(args), now=now)
+    return code, out.getvalue()
+
+
+def attempt(*extra, now=DAY_SHIFT, employee="12345"):
+    return run("--ruido", "ruido.wav", "--golden-l", "golden_l.wav", "--golden-r", "golden_r.wav",
+               "--empleado", employee, *extra, now=now)
+
+
+def record_rows():
+    with open(ct.RECORD_FILE, encoding="utf-8-sig", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+# ---------------------------------------------------------------- tests
+
+def test_raw_files_are_read_and_interpolated(_):
+    left = ct.load_raw("860-2747", "L")
+    assert left[0][0] == 10.0 and left[-1][0] == 20000.0
+    assert abs(ct.raw_at([(900, 0.0), (1100, 1.0)], 1000) - 0.5) < 0.1
+    assert ct.raw_at(left, 5) == left[0][1] and ct.raw_at(left, 30000) == left[-1][1]
+
+
+def test_raw_file_of_another_unit_is_refused(tmp):
+    other = tmp / "ears" / "1112222"
+    other.mkdir(parents=True)
+    src = ct.EARS_DIR / "8602747" / "L_RAW_8602747.txt"
+    (other / "L_RAW_1112222.txt").write_bytes(src.read_bytes())
+    saved, ct.EARS_DIR = ct.EARS_DIR, tmp / "ears"
+    try:
+        ct.load_raw("111-2222", "L")
+        raise AssertionError("a file whose header names another serial was accepted")
+    except ct.ConfigError as e:
+        assert "no corresponde" in str(e)
+    finally:
+        ct.EARS_DIR = saved
+
+
+def test_shift_boundaries(_):
+    # Plant shift 06:00-15:30: one release per day, overtime stays released.
+    day = ct.current_shift(ct.DEFAULT_TURNOS, datetime(2026, 12, 8, 6, 0))
+    assert day == ("1", datetime(2026, 12, 8, 6, 0))
+    assert ct.current_shift(ct.DEFAULT_TURNOS, datetime(2026, 12, 8, 17, 0)) == day
+    assert ct.current_shift(ct.DEFAULT_TURNOS, datetime(2026, 12, 9, 5, 59)) == day
+    turnos = {"1": "06:00", "2": "14:00", "3": "22:00"}
+    assert ct.current_shift(turnos, datetime(2026, 12, 8, 5, 59)) == ("3", datetime(2026, 12, 7, 22, 0))
+    assert ct.current_shift(turnos, datetime(2026, 12, 8, 6, 0)) == ("1", datetime(2026, 12, 8, 6, 0))
+    assert ct.current_shift(turnos, datetime(2026, 12, 8, 23, 10)) == ("3", datetime(2026, 12, 8, 22, 0))
+    assert ct.current_shift({"A": "07:00", "B": "19:00"}, datetime(2026, 12, 8, 3, 0))[0] == "B"
+
+
+def test_unconfigured_station_is_never_released(tmp):
+    (tmp / "config.json").write_text('{"endpoint": ""}', encoding="utf-8")
+    ct.CONFIG_DIRS = [tmp]
+    os.chdir(tmp)
+    code, out = run("--estado")
+    assert code == 2
+    for key in ("estacion", "ears_serial", "golden_unit_id"):
+        assert key in out
+    station(tmp, turnos={"1": "6:00"})
+    assert run("--estado")[0] == 2
+
+
+def test_good_station_passes_and_is_released_for_the_shift(tmp):
+    station(tmp)
+    recordings(tmp)
+    code, out = attempt("--entrada", "Microphone (E.A.R.S Gain: 18dB)", "--frecuencia-os", "48000")
+    assert code == 0, out
+    assert "RESULTADO: PASS" in out
+    rows = record_rows()
+    assert len(rows) == 1 and rows[0]["Resultado general"] == "PASS"
+    assert rows[0]["Estación"] == "EST-01" and rows[0]["ID de la Golden Unit"] == "GU-01"
+    assert abs(float(rows[0]["SPL Golden L (dB SPL)"]) - 81.0) <= 0.2
+    assert abs(float(rows[0]["SPL Golden R (dB SPL)"]) - 81.0) <= 0.2
+    assert float(rows[0]["Ruido L (dB SPL)"]) < 40
+    assert set(ct.RECORD_FIELDS) == set(rows[0])
+
+    assert run("--estado")[0] == 0
+    assert run("--estado", now=datetime(2026, 12, 7, 15, 45))[0] == 0, "overtime after 15:30"
+    assert run("--estado", now=datetime(2026, 12, 8, 6, 0))[0] == 1, "the next shift must calibrate again"
+
+    # db_chart.py still finds its ambient baseline in the release file.
+    baseline = db_chart.load_baseline(tmp / "calibracion.txt")
+    assert baseline and baseline["Left"] < -80
+
+
+def test_each_check_fails_on_its_own(tmp):
+    cases = [
+        (dict(noise=45.0), "CHECK 1"),
+        (dict(golden_l=78.7, golden_r=80.3), "CHECK 2"),
+        (dict(golden_l=81.8, golden_r=83.5), "CHECK 3"),
+        (dict(golden_l=82.8, golden_r=79.6), "CHECK 4"),
+    ]
+    for i, (levels, check) in enumerate(cases):
+        work = tmp / str(i)
+        work.mkdir()
+        station(work)
+        recordings(work, **levels)
+        code, out = attempt()
+        assert code == 1, (levels, out)
+        failed = [line for line in out.splitlines() if line.startswith("FALLA")]
+        assert len(failed) == 1 and check in failed[0], (levels, out)
+        assert not (work / "calibracion.txt").exists()
+        assert record_rows()[0]["Resultado general"] == "FAIL"
+
+
+def test_limits_are_inclusive_where_the_requirement_says(tmp):
+    station(tmp)
+    recordings(tmp, golden_l=79.0, golden_r=81.0)
+    code, out = attempt()
+    assert code == 0, out
+    recordings(tmp, golden_l=79.0, golden_r=81.1)
+    assert attempt()[0] == 1          # 2.1 dB apart
+
+
+def test_bench_problems_fail_the_attempt(tmp):
+    station(tmp)
+    recordings(tmp, rate=44100)
+    code, out = attempt()
+    assert code == 1 and "48000 Hz" in out
+    recordings(tmp)
+    code, out = attempt("--entrada", "Microphone (E.A.R.S Gain: 12dB)")
+    assert code == 1 and "ganancia 12 dB" in out
+    code, out = attempt("--frecuencia-os", "44100")
+    assert code == 1 and "48000 Hz" in out
+    write_wav(tmp / "golden_l.wav", tone(1.2), silence)
+    code, out = attempt()
+    assert code == 1 and "saturacion" in out
+    (tmp / "golden_r.wav").unlink()
+    code, out = attempt()
+    assert code == 1 and "golden_r.wav" in out
+    assert [r["Resultado general"] for r in record_rows()] == ["FAIL"] * 5
+
+
+def test_every_attempt_is_recorded_and_a_fail_revokes_the_release(tmp):
+    station(tmp)
+    recordings(tmp)
+    assert attempt("--intento", "1")[0] == 0
+    recordings(tmp, noise=50.0)
+    assert attempt("--intento", "2", "--comentarios", "ruido de montacargas")[0] == 1
+    assert run("--estado")[0] == 1, "the latest attempt decides"
+    rows = record_rows()
+    assert [(r["Intento"], r["Resultado general"]) for r in rows] == [("1", "PASS"), ("2", "FAIL")]
+    assert rows[1]["Comentarios"] == "ruido de montacargas"
+    assert "CHECK 1" in rows[1]["Detalle"]
+    assert (tmp / ct.RECORD_FILE).read_bytes().count(b"\xef\xbb\xbf") == 1
+
+
+def test_release_follows_the_station_identity(tmp):
+    station(tmp)
+    recordings(tmp)
+    assert attempt()[0] == 0
+    station(tmp, golden_unit_id="GU-02")
+    code, out = run("--estado")
+    assert code == 1 and "golden_unit_id" in out
+
+
+def test_no_record_no_release(tmp):
+    station(tmp)
+    recordings(tmp)
+    (tmp / ct.RECORD_FILE).mkdir()          # stands in for a file Excel keeps locked
+    code, out = attempt()
+    assert code == 2 and "registro_calibracion.csv" in out
+    assert not (tmp / "calibracion.txt").exists()
+    # An earlier PASS of this shift does not survive an attempt that went unrecorded.
+    (tmp / ct.RECORD_FILE).rmdir()
+    assert attempt()[0] == 0 and run("--estado")[0] == 0
+    (tmp / ct.RECORD_FILE).unlink()
+    (tmp / ct.RECORD_FILE).mkdir()
+    assert attempt()[0] == 2 and run("--estado")[0] == 1
+
+
+def test_employee_number_is_required(tmp):
+    station(tmp)
+    recordings(tmp)
+    code, _ = attempt(employee="  ")
+    assert code == 2
+    assert not (tmp / ct.RECORD_FILE).exists()
+
+
+def test_unmeasured_offset_and_volume_use_the_estimate(tmp):
+    station(tmp, spl_offset_db=None, golden_volume_pct=None)
+    recordings(tmp)
+    code, out = attempt()
+    assert code == 0 and "estimado" in out, out
+    assert "SPL estimado" in record_rows()[0]["Detalle"]
+    assert json.loads(run("--info")[1])["golden_volume_pct"] is None
+    station(tmp, spl_offset_db="122", golden_volume_pct=150)
+    code, out = run("--info")
+    assert code == 2 and "spl_offset_db" in out and "golden_volume_pct" in out
+
+
+def test_configure_asks_only_for_what_is_missing(tmp):
+    ct.CONFIG_DIRS = [tmp]
+    (tmp / "config.json").write_text('{"endpoint": "https://plus.example/api"}', encoding="utf-8")
+    # Serial without calibration files is refused, Enter takes the only unit in scripts/ears/,
+    # and the Golden Unit ID cannot be left empty.
+    answers = iter(["EST-07", "999-9999", "", "", "GU-07"])
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert ct.configure(only_if_missing=True, ask=lambda _: next(answers)) == 0
+    data = json.loads((tmp / "config.json").read_text(encoding="utf-8"))
+    assert data["endpoint"] == "https://plus.example/api", "other settings are kept"
+    assert data["calibracion"] == {"estacion": "EST-07", "ears_serial": "860-2747", "golden_unit_id": "GU-07"}
+    assert "No esta el archivo" in out.getvalue() and "obligatorio" in out.getvalue()
+
+    def never(_):
+        raise AssertionError("configured stations are not asked again")
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert ct.configure(only_if_missing=True, ask=never) == 0
+
+        def closed(_):
+            raise EOFError
+        before = (tmp / "config.json").read_text(encoding="utf-8")
+        assert ct.configure(only_if_missing=False, ask=closed) == 2
+    assert (tmp / "config.json").read_text(encoding="utf-8") == before
+
+
+def test_info_gives_the_form_what_it_shows(tmp):
+    station(tmp)
+    code, out = run("--info")
+    info = json.loads(out)
+    assert code == 0
+    assert info["golden_volume_pct"] == 60 and info["turno"] == "1" and info["ears_serial"] == "860-2747"
+
+
+def main():
+    tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")]
+    failed = 0
+    home = os.getcwd()
+    for name, fn in tests:
+        with tempfile.TemporaryDirectory() as d:
+            try:
+                fn(Path(d))
+                print(f"PASS {name}")
+            except Exception:
+                failed += 1
+                print(f"FAIL {name}")
+                traceback.print_exc()
+            finally:
+                os.chdir(home)
+    print(f"\n{len(tests) - failed} passed, {failed} failed")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

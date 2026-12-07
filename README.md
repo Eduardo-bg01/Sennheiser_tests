@@ -11,31 +11,40 @@ result to the cloud API.
 ```
 run.bat
   |
-  |-- [daily] Ambient calibration (LevelTest /CALIBRATION=1) -> calibracion.txt
+  |-- [each shift] Station release: CHECK 1-4 with the Golden Unit
+  |       (LevelTest CALIBRATION=1 + calibracion_turno.py)
+  |       -> registro_calibracion.csv (every attempt), calibracion.txt (PASS)
   |
   |-- AskForSerial2 ............ serial.txt
-  |-- BluetoothHeadphoneTest ... Prueba_*.txt   (controls + device model)
+  |-- BluetoothHeadphoneTest ... Prueba_*.txt   (model + button results)
+  |       - unregistered Bluetooth/USB model -> refused, nothing is tested
   |-- AudioTest ................ hearingPassResults.txt ("True"/"False")
   |       - operator says "No"  -> FAIL is recorded, pipeline continues,
   |                               unit fails in the final XML
+  |       - RS models: one listening pass per input of the base
   |-- [HD/IE models only] LevelTest
-  |       |- plays audioSweep through the headphones
-  |       |- records the E.A.R.S. coupler mics -> recorded.wav
+  |       |- plays audioSweep on the chosen output (volume set by VolumeHelper)
+  |       |- records the chosen E.A.R.S. input -> recorded.wav
   |       |- db_chart.py -> results.json (+ signal-presence verdict)
-  |       '- red on-screen warning if only ambient noise was captured
+  |       '- bench problem (dead E.A.R.S., clipping, no audio) -> discarded, repeat
   |
   |-- getFinalResults.py ....... final_results.json
-  '- converter.py .............. XML upload (overall PASS/FAIL)
+  '- converter.py .............. XML upload (overall PASS/FAIL), pendientes\ on failure
 ```
 
 ## Quick start
 
-1. **Install .NET 9 SDK** from https://aka.ms/dotnet/download
+1. **Install the .NET 9 SDK** from https://aka.ms/dotnet/download (it also
+   builds the apps that target .NET 8; the stations need both desktop runtimes).
 2. **Build all projects** from the repo root:
    ```powershell
    batch\build-all.bat
    ```
    This compiles all test apps to `.exe` files in `bin\` and copies `scripts\config.json` to `bin\scripts\`.
+   The first time, it asks for the station name, the E.A.R.S. serial and the
+   Golden Unit ID, and saves them in `scripts\config.json`. Later builds don't
+   ask again. To change them, run `python scripts\calibracion_turno.py --configurar`
+   and build again.
 3. **Run the full sequence**:
    ```powershell
    bin\run.bat
@@ -52,34 +61,108 @@ run.bat
 | `MAX_RETRIES` / `RETRY_DELAY` | `5` / `2` | Retry policy for each test stage. |
 | `AZURE_API_ENDPOINT` | from `config.json` | Overrides the upload endpoint. |
 
-## Daily ambient calibration
+`run.bat` also sets `DEVICE_NAME`, `DEVICE_MAC`, `AUDIO_VOLUME`, `LEVEL_VOLUME`
+and `CALIBRATION` for the apps it starts. They are not settings: run.bat
+overwrites them.
 
-Once per day, per machine, `run.bat` measures what the station hears when
-**nothing** is playing. That baseline is what makes "the ears are only hearing
-ambient noise" detectable automatically.
+## Registered models
 
-- **Trigger**: at startup, if `calibracion.txt` is missing, corrupt, or its
-  `date` field is not today's PC date.
-- **Operator steps**: select the E.A.R.S. input, click *Iniciar calibración*,
-  and **leave the couplers empty** while it records 30 seconds. No audio is played.
-- **Output** (`calibracion.txt`, next to the other result files):
-  ```json
-  {
-    "date": "2026-08-20",
-    "time": "09:15:00",
-    "left_dbfs": -52.1,
-    "left_peak": -30.2,
-    "right_dbfs": -51.8,
-    "right_peak": -29.9
-  }
-  ```
-- **Force a recalibration** any time (bench moved, hardware swapped): delete `calibracion.txt`.
-- If calibration is cancelled or refused, `run.bat` stops (code 8): there is no
-  testing without today's baseline. It is refused when a channel has no signal
-  (E.A.R.S. unplugged) or the room is louder than -30 dBFS (music, mic gain).
+What each model is tested for. Bluetooth/USB names must match what Windows
+shows; jack models are picked by the operator from a list.
 
-> The baseline is written by LevelTest running with `CALIBRATION=1`; run.bat sets
-> this automatically. Do not launch it manually unless you know why.
+| Model (as registered) | Connection | Buttons tested | AudioTest | LevelTest |
+|---|---|---|---|---|
+| Momentum 4 | Bluetooth | Play/Pause, Anterior, Siguiente, Vol+, Vol− | 85% | no |
+| Momentum TW 4 | Bluetooth | Play/Pause, Anterior, Siguiente, Vol+, Vol− | 85% | no |
+| ACCENTUM | Bluetooth | Play/Pause, Vol+, Vol− | 85% | no |
+| ACCENTUM PLUS | Bluetooth | Play/Pause, Anterior, Siguiente, Vol+, Vol− | 85% | no |
+| HDB 630 | Bluetooth | Play/Pause, Anterior, Siguiente, Vol+, Vol− | 85% | no |
+| Headphones (HD 400U) / HD 400U | USB-C or jack list | Play/Pause | 85% | yes, 2 dB |
+| HD 550 / 560S / 569 / 599 / 600 / 650 / 660S2 | Jack | none | 85% | yes, 2 dB |
+| IE 200 / 600 / 900 | Jack | none | 85% | yes, 2 dB |
+| HDR 175 | Jack list | none | 85% | no |
+| RS 195 | Jack list | none | 95%, inputs Óptico + Analógico | no |
+| RS 255 / RS 275 | Jack list | none | 95%, inputs USB + Óptico + Analógico, HDMI asked | no |
+| RS 120-W (and any other RS) | Jack list | none | 95%, inputs Óptico + Analógico, HDMI asked | no |
+
+Every RS session ends with a 60 s audio-modes check. Routing comes from the
+model name: `(HD|IE)` + digit runs LevelTest, a name starting with `RS` gets
+95% and the RS flow.
+
+To add a model: add it to `DeviceProfileRegistry` (`apps/FunctionalButtonTest/Deviceprofileregistry.cs`)
+and to `MODEL_ROUTING` in `scripts/test_pipeline.py`; the tests fail until both agree.
+
+**Known gaps** (from the manufacturer manuals, not yet decided):
+
+- ACCENTUM has track controls on its music button (2 presses next, 3 previous); they are not tested.
+- HD 400U has the same 2/3-press next/previous on its remote; not tested. HD 569 has an inline
+  remote; the HD jack group tests no buttons.
+- HDB 630 through its BTD 700 dongle shows as "BTD 700" and is refused as unregistered.
+- ACCENTUM True Wireless shows as "ACCENTUM TW": the station asks to confirm it as ACCENTUM,
+  and the operator must answer **No**.
+
+## Shift calibration (station release)
+
+Customer requirement ("Tooling Calibration"): at the start of every shift,
+before any unit is tested, the station is checked with the Golden Unit (a
+known-good HDB 630) and the E.A.R.S. Production is blocked until it passes.
+
+| Check | What | Limit |
+|---|---|---|
+| CHECK 1 | Background noise, 10 s, nothing on the E.A.R.S. | L and R < 40 dB SPL |
+| CHECK 2 | Golden Unit over Bluetooth, 1 kHz tone on the left side | 79–83 dB SPL |
+| CHECK 3 | Same, right side | 79–83 dB SPL |
+| CHECK 4 | Balance | \|L − R\| ≤ 2 dB |
+
+- **Trigger**: every `run.bat` start runs `calibracion_turno.py --estado`. It
+  passes only if `calibracion.txt` holds a PASS from the shift running now, for
+  this station, E.A.R.S. and Golden Unit. Otherwise LevelTest opens in
+  calibration mode (`CALIBRATION=1`).
+- **Operator steps**: choose the E.A.R.S. input and the Golden Unit's Bluetooth
+  output, type the employee number (and comments if any), confirm the E.A.R.S.
+  serial and Golden Unit ID shown on screen, then follow the prompts. The app
+  sets the Golden Unit to `golden_volume_pct` itself.
+- **On demand**: `bin\calibracionGolden.bat` runs the same calibration without
+  testing a unit, for example after swapping the Golden Unit or the E.A.R.S. It
+  ends by showing whether the station is released.
+- **FAIL**: the station stays blocked. The operator repeats from CHECK 1; from
+  the second FAIL on, the screen says to notify the technician. Never change
+  limits or volume to force a PASS. If LevelTest is closed without a PASS,
+  `run.bat` stops with code 8.
+- **Record**: every attempt, PASS or FAIL, is appended to
+  `registro_calibracion.csv` (Excel-ready): Fecha, Hora, Turno, Estación, ID del
+  miniDSP EARS, ID de la Golden Unit, Ruido L/R, SPL Golden L/R, Diferencia L-R,
+  Resultado general, Número de empleado, Comentarios, Intento, Detalle. If the
+  file cannot be written (open in Excel), the attempt is not released.
+- **Release file** `calibracion.txt` (JSON) is written only on PASS and deleted
+  on FAIL. Its `left_dbfs`/`right_dbfs` (the CHECK 1 noise floor) are also the
+  baseline for signal-presence detection below.
+
+### How dB SPL is computed
+
+`dB SPL = dBFS + spl_offset_db − RAW(1 kHz)` per channel, unweighted (dB Z).
+
+- `RAW(1 kHz)` comes from the miniDSP calibration files of that exact E.A.R.S.
+  (`scripts/ears/<serial>/L_RAW_<serial>.txt`, `R_RAW_...`). They are
+  downloaded from miniDSP by serial number. The script refuses a file whose
+  header names another serial. They are valid only with the E.A.R.S. at
+  **18 dB gain** and Windows set to **48 kHz**; the script fails the attempt
+  if LevelTest sees anything else.
+- `spl_offset_db` converts dBFS to dB SPL for this E.A.R.S. on this PC. Measure
+  it once per E.A.R.S. (and again after changing gain or PC) with REW, using
+  miniDSP's SPL procedure: load the L RAW file in REW, play a 1 kHz tone into the
+  left capsule, and read REW's dB SPL and the dBFS of the same signal.
+  `spl_offset_db = REW dB SPL − dBFS` (RAW L at 1 kHz is 0.0 dB for 860-2747).
+  **Not measured yet:** while `spl_offset_db` is missing from the config, the
+  script uses 122.4 dB, read off the REW screenshot in the miniDSP manual. That
+  is an estimate for a different unit, so every record gets "SPL estimado" in
+  *Detalle* and the screen says so.
+- `golden_volume_pct` is the Windows volume for the Golden Unit. Choose it once
+  so the Golden Unit reads about 81 dB SPL, then leave it fixed. **Not set yet:**
+  while it is missing, LevelTest leaves the Golden Unit's volume as it is.
+
+Limits are constants at the top of `calibracion_turno.py` because they are the
+customer's, not station settings.
 
 ## Signal presence detection ("are we hearing anything at all?")
 
@@ -109,8 +192,8 @@ to fix it and repeat. On the second no-signal measurement in a row it asks
 whether the headphone is really seated and connected: **Sí** keeps the
 measurement and the unit fails `deteccion_senal`; **No** discards it again.
 
-A sanity warning is printed if the ambient baseline itself is louder than
-−30 dBFS (background music, mic gain too high, or a bad E.A.R.S. connection).
+CHECK 1 of the shift calibration keeps the room under 40 dB SPL, far below
+what the absolute floor above would confuse with a headphone.
 
 ## AudioTest verdict handling
 
@@ -156,7 +239,7 @@ RS models test several inputs in one session; the file is `True` only if
 | `audio_fail` | derived | present only when `distorsion == FAIL` |
 | `left_dbfs`, `left_peak`, `right_dbfs`, `right_peak` | results.json | numbers |
 | `balance` | \|L−R\| ≤ 2 dB (HD/IE), ≤ 3 dB (other models) | PASS / FAIL |
-| `volume` | −30 ≤ dbfs ≤ −10 (N/A for HD 400U, HD 550/560S/569/599/600/650/660S and IE*; values still displayed without a pass/fail icon) | PASS / FAIL / N/A |
+| `volume` | always N/A: LevelTest only runs for HD/IE, which have no volume check (L/R levels are still shown without a pass/fail icon) | N/A |
 | `clipping` | peak < -0.1 dBFS | PASS / FAIL |
 | `deteccion_senal` | results.json `signal_present` + operator verdict | PASS / FAIL |
 | `bluetooth`, `play_pausa`, `anterior`, `siguiente`, `subir_volumen`, `bajar_volumen` | Prueba_*.txt | PASS / FAIL / N/A |
@@ -178,7 +261,7 @@ FAIL, and no `results.json` is a FAIL when LevelTest ran for the model
 
 | Check | FAIL when |
 |---|---|
-| `balance` | Left and right differ by more than **2 dB** for HD/IE models, **3 dB** for any other model. The family rule is the same as run.bat's: `(HD|IE)` followed by a digit in the model name. A report without a model name gets the 2 dB limit. |
+| `balance` | Left and right differ by more than **2 dB** for HD/IE models, **3 dB** for any other model. The family rule is the same as run.bat's: `(HD\|IE)` followed by a digit in the model name. A report without a model name gets the 2 dB limit. |
 | `clipping` | Peak is at or above **-0.1 dBFS** (recorded audio cannot exceed 0 dBFS, so near full scale means it was cut off). |
 | `deteccion_senal` | Operator rejected the audio, the operator confirmed "no audio" twice in LevelTest (`signal_present` false or missing), or a channel is missing or at/below **-100 dBFS**. |
 
@@ -213,9 +296,31 @@ The FAIL rules in `getFinalResults.py` only apply if such data reaches it anyway
 
 ### When run.bat stops
 
-Any stage that keeps failing after `MAX_RETRIES`, a missing app, or no serial
-shows a "PRUEBA DETENIDA" banner and waits for a key. The unit is **not**
-registered; fix the cause and test the unit again.
+Every stop shows a banner and waits for a key. Unless the table says otherwise
+the unit is **not** registered: fix the cause and test the unit again.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Unit tested and uploaded. |
+| 1 | An app is missing (run `build-all.bat`) or there is no serial. |
+| 2 | AudioTest gave no result after `MAX_RETRIES`. |
+| 3 | BluetoothHeadphoneTest saved no report after `MAX_RETRIES`. |
+| 4 | MicroTestCloud saved no report after `MAX_RETRIES`. |
+| 5 | LevelTest saved no measurement after `MAX_RETRIES`. |
+| 6 | `getFinalResults.py` failed (for example an empty serial). |
+| 7 | Tested, but the upload failed: the record waits in `pendientes\` and is retried on the next run. |
+| 8 | The station is not released for this shift: the calibration failed, was closed, or is not configured. |
+| 9 | Tested, but the server rejected the record: it is in `pendientes\rechazados\`. |
+
+### No connection to Plus yet
+
+With no `endpoint` (and no `AZURE_API_ENDPOINT`), `converter.py` does not try to
+upload. It prints a debug block in the CMD window: the exact XML it would POST
+to Plus and the replies it expects (2xx registered, 400/413/415/422 rejected,
+401/403/404/408/429/5xx or a 15 s timeout retried). Use that block to request
+the API. The record is saved in `pendientes\` and the run ends normally (exit
+code 3 from the converter, 0 from `run.bat`). Once the endpoint is configured,
+the next run uploads everything waiting in `pendientes\`.
 
 ### When the upload fails
 
@@ -231,8 +336,25 @@ has files. 401, 403, 404, 408, 429 and 5xx are treated as station or server
 problems and stay pending.
 
 Every server reply is appended to `subidas.log`. The service's success body is
-not documented, so for now any HTTP 2xx counts as uploaded. If `getFinalResults.py` fails, `run.bat` stops with code 6 and the
-unit is **not** registered: retest it.
+not documented, so for now any HTTP 2xx counts as uploaded.
+
+A timeout after the server already accepted a record leaves it pending, so it
+can be uploaded twice. Whether that creates a duplicate depends on the backend.
+
+### Files kept between runs
+
+`run.bat` deletes every per-unit file at the start of a run. These stay:
+
+| File | Written by | Purpose |
+|---|---|---|
+| `calibracion.txt` | calibracion_turno.py | Release for the current shift (PASS only) and room baseline. |
+| `registro_calibracion.csv` | calibracion_turno.py | Every shift-calibration attempt. Keep it: it is the release record. |
+| `calib_*.wav` | LevelTest (calibration) | Recordings of the last calibration attempt. |
+| `calibracion_dispositivos.txt` | LevelTest (calibration) | Last E.A.R.S. input and Golden Unit output used. |
+| `leveltest_dispositivos.txt` | LevelTest | Last E.A.R.S. input and headphone output used. |
+| `pendientes\*.xml` | converter.py | Records waiting to be uploaded. |
+| `pendientes\rechazados\*.xml` | converter.py | Records the server refused. |
+| `subidas.log` | converter.py | Every server reply. |
 
 ## Scripts
 
@@ -240,7 +362,10 @@ unit is **not** registered: retest it.
 |---|---|
 | `batch/build-all.bat` | Builds all apps to `bin\` (Release). |
 | `batch/run.bat` | Orchestrates calibration + full test sequence, cleanup, aggregation, upload. |
+| `batch/calibracionGolden.bat` | Shift calibration with the Golden Unit on demand (copied to `bin\`). |
 | `scripts/db_chart.py` | WAV analysis: RMS/peak/crest per channel, JSON out, optional `--baseline calibracion.txt`, optional PNG chart. |
+| `scripts/calibracion_turno.py` | Shift calibration: limits, dB SPL from the E.A.R.S. calibration files, release record, `--estado` for run.bat. |
+| `scripts/test_calibracion.py` | Self-checks for the shift calibration. |
 | `scripts/getFinalResults.py` | Aggregates raw outputs into `final_results.json`. |
 | `scripts/converter.py` | `final_results.json` → XML (`DataWipeResultV2`) + API upload. Stdlib only. |
 | `scripts/test_signal_detection.py` | Self-checks for signal detection, level analysis and the converter. |
@@ -254,6 +379,7 @@ same set on Windows on every push (`.github/workflows/tests.yml`).
 ```
 python3 scripts/test_signal_detection.py
 python3 scripts/test_pipeline.py
+python3 scripts/test_calibracion.py
 dotnet test tests/FunctionalButtonTest.Tests
 ```
 
@@ -271,11 +397,19 @@ What they protect:
   snippet is parsed and the model routing (LevelTest / RS volume) is executed for
   each model the app knows. These need PowerShell; set `REQUIRE_ALL=1` to make a
   missing PowerShell a failure instead of a skip.
-- **C# logic:** model lookup, step-to-result mapping, pass/fail and report saving.
-
-When you add a model to `DeviceProfileRegistry`, also add it to `MODEL_ROUTING`
-in `scripts/test_pipeline.py` with its LevelTest and RS decision; the tests fail
-until you do.
+- **Level rules:** balance per model family, clipping, dead channels and
+  no-signal, from hand-made `results.json` files and from generated WAV recordings.
+- **Upload:** a local HTTP server checks that failed uploads are kept and retried,
+  rejected ones are set aside, and no saved record is ever overwritten.
+- **App source checks:** LevelTest uses the chosen devices and thresholds equal
+  to the Python ones, bench problems record no verdict, AudioTest sets the volume
+  on its output, and no jack model is preselected.
+- **Shift calibration:** each CHECK fails on its own, limits at the edges, bench
+  problems (44.1 kHz, wrong gain, clipping, missing recording) fail the attempt,
+  every attempt is recorded, a FAIL revokes the release, the next shift needs a
+  new one, and nothing is released when the record cannot be written.
+- **C# logic:** model lookup (exact, confirm, refuse), step-to-result mapping,
+  pass/fail and report saving.
 
 If the report layout changes on purpose, regenerate the golden file with
 `UPDATE_GOLDEN=1 dotnet test tests/FunctionalButtonTest.Tests` and review the diff.
@@ -291,9 +425,24 @@ Per-machine settings live in `scripts/config.json` (not tracked in git;
   "machine_name": "AudioTester",
   "contract": "10083",
   "test_area": "MEXICALI_R2",
-  "program": "HP_MXLR2"
+  "program": "HP_MXLR2",
+  "calibracion": {
+    "estacion": "AUDIO-01",
+    "ears_serial": "860-2747",
+    "golden_unit_id": "GU-HDB630-01",
+    "turnos": { "1": "06:00" }
+  }
 }
 ```
+
+`scripts/config.example.json` has the same layout. Until `estacion`,
+`ears_serial` and `golden_unit_id` are set, the station cannot be released and
+`run.bat` stops with code 8. `spl_offset_db` and `golden_volume_pct` are
+optional for now (see "How dB SPL is computed").
+
+`turnos` are shift start times; a release lasts until the next start. The plant
+runs one shift, 06:00–15:30, which is the default: the first run after 06:00
+asks for the calibration, and overtime after 15:30 stays released.
 
 `AZURE_API_ENDPOINT` takes precedence over `endpoint`. Without either, the
 converter saves the XML but skips the upload with a warning.
@@ -302,7 +451,7 @@ converter saves the XML but skips the upload with a warning.
 
 - `apps/pruebasAudifonos/AskForSerial2` – serial entry dialog.
 - `apps/pruebasAudifonos/AudioTest` – operator listening check (writes `hearingPassResults.txt`).
-- `apps/pruebasAudifonos/LevelTest` – automatic sweep/record level test; also runs the daily ambient calibration (`CALIBRATION=1`).
+- `apps/pruebasAudifonos/LevelTest` – automatic sweep/record level test; with `CALIBRATION=1` it runs the shift calibration instead.
 - `apps/FunctionalButtonTest` – Bluetooth controls test.
 - `apps/MicroTestCloud` – microphone test (disabled by default).
 
@@ -310,16 +459,21 @@ converter saves the XML but skips the upload with a warning.
 
 - Windows 10/11 with .NET 9 SDK (WinForms apps).
 - Python 3.9+ on PATH (`python`) for aggregation, analysis, and upload.
-- miniDSP E.A.R.S. coupler (stereo USB input) and a working output device.
+- miniDSP E.A.R.S. (stereo USB input) at 18 dB gain, set to 48 kHz in Windows, with its calibration files in `scripts/ears/`.
+- Golden Unit (HDB 630) paired over Bluetooth for the shift calibration.
 - matplotlib (optional) for `resultado.png`.
 
 ## Troubleshooting
 
 | Symptom | Likely cause / fix |
 |---|---|
-| Red "no se está detectando suficiente audio" banner | Headphones not playing or not seated on the couplers; check Windows output device and volume. |
-| `deteccion_senal: FAIL` but audio audibly plays | Baseline stale or thresholds too tight — recalibrate, then tune constants in `db_chart.py`. |
-| Calibration warning about loud ambient | Background music, mic gain too high, or E.A.R.S. disconnected. Fix before testing. |
+| LevelTest "Sin audio" | Headphone not seated on the couplers, not plugged in, or a different output is selected. |
+| "Sin audio" on known-good units | Thresholds too tight: tune the constants in `db_chart.py`. |
+| "Sin señal del E.A.R.S." | E.A.R.S. unplugged, off, or not the selected input. |
+| Shift calibration CHECK 1 fails | Room too loud, or something resting on the E.A.R.S. Fix it and repeat from CHECK 1. |
+| CHECK 2/3 fail on both sides | Golden Unit not seated, volume changed on the headset, or `spl_offset_db` measured with another gain/PC. |
+| "Calibración no configurada" | Fill the `calibracion` section of `scripts/config.json` and copy the E.A.R.S. files to `scripts/ears/`. |
+| "No se pudo ajustar el volumen" | VolumeHelper found no output with that name. Set the volume by hand; check that `VolumeHelper.exe` is next to the apps. |
 | Unit uploaded as FAIL unexpectedly | Inspect `final_results.json`: some subtest is exactly `FAIL` (including `deteccion_senal` / `audio_fail`). |
 | Upload status: FAILED (no endpoint) | Set `endpoint` in `scripts/config.json` or `AZURE_API_ENDPOINT`. |
 | Files piling up in `pendientes\` | Station cannot reach the API. They upload automatically once it can. |

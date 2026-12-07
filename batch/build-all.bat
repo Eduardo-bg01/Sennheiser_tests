@@ -31,8 +31,18 @@ call :build_project "LevelTest" "%ROOT%apps\pruebasAudifonos\LevelTest\HeadPhone
 echo.
 echo All builds completed successfully.
 echo.
+echo Station calibration settings...
+REM Asks only when estacion / ears_serial / golden_unit_id are missing. Saved in
+REM scripts\config.json here, so every rebuild copies the same answers to bin.
+python "%ROOT%scripts\calibracion_turno.py" --configurar --si-falta
+if errorlevel 1 (
+    echo Station calibration settings were not saved: see the message above. Python 3 must be on PATH.
+    goto :fail
+)
+echo.
 echo Copying runtime files...
 copy /Y "%~dp0run.bat" "%BIN_DIR%\run.bat" >nul
+copy /Y "%~dp0calibracionGolden.bat" "%BIN_DIR%\calibracionGolden.bat" >nul
 if exist "%ROOT%show_bluetooth.ps1" copy /Y "%ROOT%show_bluetooth.ps1" "%BIN_DIR%\show_bluetooth.ps1" >nul
 call :copy_asset_folder "%ROOT%scripts" "%BIN_DIR%\scripts" || goto :fail
 if exist "%ROOT%miniDSP.jpg" copy /Y "%ROOT%miniDSP.jpg" "%BIN_DIR%\miniDSP.jpg" >nul
@@ -41,6 +51,7 @@ if exist "%ROOT%serial.txt" copy /Y "%ROOT%serial.txt" "%BIN_DIR%\serial.txt" >n
 echo.
 echo Packaging complete. Executables: %BIN_DIR%
 echo Run tests with: %BIN_DIR%\run.bat
+echo Golden Unit calibration on demand: %BIN_DIR%\calibracionGolden.bat
 exit /b 0
 
 REM ========== Subroutines ==========

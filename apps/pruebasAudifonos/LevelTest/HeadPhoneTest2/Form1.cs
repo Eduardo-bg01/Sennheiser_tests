@@ -24,23 +24,15 @@ namespace HeadPhoneTest2
 
         public bool hearing_pass = false;
 
-        // Modo calibracion diaria: graba el ruido ambiente sin reproducir audio
-        // y guarda calibracion.txt como linea base del dia (CALIBRATION=1).
-        public bool calibrationMode;
-        private const int CalibrationSeconds = 30;
-
         // Mismos umbrales que scripts/getFinalResults.py (test_pipeline.py lo verifica).
         private const double ClipPeakDbfs = -0.1;
         private const double DeadChannelDbfs = -100;
         private const double BalanceDbHdIe = 2;
         private const double BalanceDbOther = 3;
-        // = SIGNAL_MIN_DBFS de db_chart.py: un ambiente mas fuerte tapa la senal.
-        private const double AmbientMaxDbfs = -30;
         private const int MinLevelVolume = 40;
         private const string DevicesFile = "leveltest_dispositivos.txt";
         private int levelVolume = VolumeFromEnv("LEVEL_VOLUME", 85);
         private int noSignalStrikes;
-        private int seconds3;
 
         private System.Windows.Forms.Timer timer;
         private int seconds = 5;
@@ -144,7 +136,7 @@ namespace HeadPhoneTest2
             int.TryParse(Environment.GetEnvironmentVariable(name), out int v) && v is > 0 and <= 100 ? v : fallback;
 
         // VolumeHelper ajusta el volumen del dispositivo por nombre; false si no pudo.
-        private static bool SetDeviceVolume(int percent, string deviceName)
+        internal static bool SetDeviceVolume(int percent, string deviceName)
         {
             string helperPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "VolumeHelper.exe");
             if (!File.Exists(helperPath))
@@ -172,14 +164,6 @@ namespace HeadPhoneTest2
             ApplyProfessionalLayout();
             hideVolume = IsHdIeModel();
             ApplyVolumeVisibility();
-
-            calibrationMode = Environment.GetEnvironmentVariable("CALIBRATION") == "1";
-            if (calibrationMode)
-            {
-                label1.Text = "CALIBRACIÓN DIARIA\r\nSeleccione el dispositivo E.A.R.S. (no se reproduce audio)";
-                btnNext.Text = "Iniciar calibración";
-                Text = "Calibración";
-            }
         }
 
         // Misma regla que run.bat y getFinalResults.py: (HD|IE) seguido de un digito.
@@ -208,7 +192,7 @@ namespace HeadPhoneTest2
             if (step == 0)
             {
                 // Seleccion de dispositivos.
-                if (comboBoxIn.SelectedIndex < 0 || (!calibrationMode && comboBoxOut.SelectedIndex < 0))
+                if (comboBoxIn.SelectedIndex < 0 || comboBoxOut.SelectedIndex < 0)
                 {
                     MessageBox.Show(this,
                         "Seleccione la entrada (E.A.R.S.) y la salida donde está conectado el audífono.",
@@ -219,8 +203,7 @@ namespace HeadPhoneTest2
                 outputIndex = comboBoxOut.SelectedIndex;
                 try
                 {
-                    string output = comboBoxOut.SelectedItem as string ?? RememberedDevices().ElementAtOrDefault(1) ?? "";
-                    File.WriteAllLines(DevicesFile, new[] { (string)comboBoxIn.SelectedItem, output });
+                    File.WriteAllLines(DevicesFile, new[] { (string)comboBoxIn.SelectedItem, (string)comboBoxOut.SelectedItem });
                 }
                 catch { }
                 content1.Visible = false;
@@ -232,22 +215,6 @@ namespace HeadPhoneTest2
 
                 EnsureTimer();
                 timer.Start();
-
-                if (calibrationMode)
-                {
-                    // Calibracion: solo se escucha el ambiente, nada se reproduce.
-                    currentTimer = 3;
-                    seconds3 = CalibrationSeconds;
-                    startRecording();
-                    content2.Visible = false;
-                    content3.Visible = false;
-                    content4.Visible = false;
-                    content6.Visible = false;
-                    lblPlay.Text = "CALIBRACIÓN: NO coloque nada en las copas\r\nEscuchando el ambiente (" + seconds3 + ")";
-                    content5.Visible = true;
-                    step = 2;
-                    return;
-                }
 
                 string outputName = (string)comboBoxOut.SelectedItem;
                 if (!SetDeviceVolume(levelVolume, outputName))
@@ -319,62 +286,6 @@ namespace HeadPhoneTest2
                     activateButtons();
                 }
             }
-            if (currentTimer == 3)
-            {
-                seconds3--;
-                lblPlay.Text = "CALIBRACIÓN: NO coloque nada en las copas\r\nEscuchando el ambiente (" + seconds3 + ")";
-                if (seconds3 <= 0)
-                {
-                    timer.Stop();
-                    FinishCalibration();
-                }
-            }
-        }
-
-        private void FinishCalibration()
-        {
-            stopRecording();
-            try
-            {
-                RunPythonScript("recorded.wav");
-
-                string jsonText = File.ReadAllText("results.json");
-                MeasurementsResult result = JsonSerializer.Deserialize<MeasurementsResult>(jsonText);
-                var left = result.measurements.FirstOrDefault(m => m.channel == "Left");
-                var right = result.measurements.FirstOrDefault(m => m.channel == "Right");
-                if (left == null || right == null)
-                    throw new Exception("results.json no contiene mediciones L/R");
-                string dead = DeadChannels(left.dbfs, right.dbfs);
-                if (dead != null)
-                    throw new Exception(NoSignalMessage(dead));
-                double loudest = Math.Max(left.dbfs, right.dbfs);
-                if (loudest > AmbientMaxDbfs)
-                    throw new Exception(
-                        $"El ambiente es demasiado ruidoso ({Math.Round(loudest, 2)} dBFS, máximo {AmbientMaxDbfs} dBFS).\r\n" +
-                        "Apague música o ruido cercano, revise la ganancia del E.A.R.S. y repita la calibración.");
-
-                var payload = new
-                {
-                    date = DateTime.Now.ToString("yyyy-MM-dd"),
-                    time = DateTime.Now.ToString("HH:mm:ss"),
-                    left_dbfs = Math.Round(left.dbfs, 2),
-                    left_peak = Math.Round(left.peak_dbfs, 2),
-                    right_dbfs = Math.Round(right.dbfs, 2),
-                    right_peak = Math.Round(right.peak_dbfs, 2),
-                };
-                File.WriteAllText("calibracion.txt", JsonSerializer.Serialize(payload));
-
-                this.Invoke(() =>
-                {
-                    lblPlay.Text = "Calibración guardada:\r\nI: " + payload.left_dbfs + " db | D: " + payload.right_dbfs + " db";
-                    activateButtons();
-                });
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show("Error en la calibración: " + ex.Message, "Calibración", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                BeginInvoke(() => Application.Exit());
-            }
         }
 
         private void tableLayoutPanel1_Paint(object sender, PaintEventArgs e)
@@ -409,7 +320,8 @@ namespace HeadPhoneTest2
         void startRecording()
         {
             waveIn.DeviceNumber = inputIndex;
-            waveIn.WaveFormat = new WaveFormat(44100, 16, 2);
+            // 48 kHz: la unica frecuencia para la que valen los archivos de calibracion del E.A.R.S.
+            waveIn.WaveFormat = new WaveFormat(CalibrationForm.SampleRate, 16, 2);
             writer = new WaveFileWriter("recorded.wav", waveIn.WaveFormat);
 
             waveIn.DataAvailable -= WaveIn_DataAvailable;
@@ -687,9 +599,9 @@ namespace HeadPhoneTest2
             string pngFile = "resultado.png";
             string args = $"--input \"{wavPath}\" --json-out \"{jsonFile}\" --png-out \"{pngFile}\"";
 
-            // Linea base del dia para detectar "solo ruido ambiente".
+            // Ruido de fondo de la calibracion del turno: detecta "solo ruido ambiente".
             string baselinePath = Path.Combine(Directory.GetCurrentDirectory(), "calibracion.txt");
-            if (!calibrationMode && File.Exists(baselinePath))
+            if (File.Exists(baselinePath))
                 args += $" --baseline \"{baselinePath}\"";
 
             ProcessStartInfo psi = new ProcessStartInfo();
@@ -714,7 +626,7 @@ namespace HeadPhoneTest2
             return output.ToString();
         }
 
-        private string ResolvePythonScriptPath(string scriptName)
+        internal static string ResolvePythonScriptPath(string scriptName)
         {
             var candidates = new List<string>
             {

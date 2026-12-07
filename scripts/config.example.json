@@ -1,0 +1,11 @@
+{
+  "endpoint": "",
+  "calibracion": {
+    "estacion": "",
+    "ears_serial": "860-2747",
+    "golden_unit_id": "",
+    "turnos": {
+      "1": "06:00"
+    }
+  }
+}

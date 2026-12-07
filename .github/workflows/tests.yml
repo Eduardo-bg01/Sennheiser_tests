@@ -42,5 +42,8 @@ jobs:
       - name: Python tests (signal detection)
         run: python scripts/test_signal_detection.py
 
+      - name: Python tests (shift calibration)
+        run: python scripts/test_calibracion.py
+
       - name: Python tests (pipeline, run.bat, PowerShell on Windows PowerShell 5.1)
         run: python scripts/test_pipeline.py

@@ -53,28 +53,23 @@ if not exist "%REFURBISH_TOOL%" (
     echo.
 )
 
-set "CALIB_NEEDED=1"
-set "CALDATE="
-set "TODAY="
-if exist calibracion.txt (
-    for /f %%d in ('powershell -NoProfile -Command "try { (Get-Content calibracion.txt -Raw | ConvertFrom-Json).date } catch { '' }"') do set "CALDATE=%%d"
-    for /f %%t in ('powershell -NoProfile -Command "Get-Date -Format yyyy-MM-dd"') do set "TODAY=%%t"
-    if "!CALDATE!"=="!TODAY!" set "CALIB_NEEDED=0"
-)
-if "%CALIB_NEEDED%"=="1" (
-    echo Calibracion diaria requerida - midiendo ruido ambiente...
-    del /q calibracion.txt >nul 2>&1
+:: Station release per shift (customer Tooling Calibration): CHECK 1-4 with the
+:: Golden Unit. calibracion_turno.py owns the limits and the record; exit 0 only
+:: when the current shift has a PASS for this station, E.A.R.S. and Golden Unit.
+python "%ROOT%scripts\calibracion_turno.py" --estado
+if errorlevel 1 (
+    echo Calibracion de turno requerida - CHECK 1 a 4 con la Golden Unit...
     set "CALIBRATION=1"
     start /wait "" "%APP_DIR%LevelTest.exe"
     set "CALIBRATION="
     del /q results.json recorded* resultado.png >nul 2>&1
-    if not exist calibracion.txt (
-        echo Error: la calibracion diaria no se completo. Sin ella no se puede medir.
+    python "%ROOT%scripts\calibracion_turno.py" --estado
+    if errorlevel 1 (
+        echo Error: la estacion NO esta liberada para este turno.
+        echo Repita la calibracion; si vuelve a fallar avise al responsable tecnico.
         set "ABORT_CODE=8"
         goto ABORT
     )
-) else (
-    echo Calibracion del dia vigente ^(calibracion.txt: !CALDATE!^).
 )
 echo.
 
@@ -232,10 +227,18 @@ if errorlevel 1 (
 for /f "delims=" %%i in ('powershell -command "$t1 = Get-Content tiempo1.txt; $t2 = Get-Content tiempo2.txt; [math]::Round(($t2 - $t1)/60000,2)"') do set diff_min=%%i
 echo %diff_min% > diferencia_minutos.txt
 
+:: converter.py: 0 sent, 1 kept to retry, 2 rejected, 3 no connection to Plus (kept).
 set "UPLOAD_FAILED="
 python "%ROOT%scripts\converter.py"
-if errorlevel 1 set "UPLOAD_FAILED=1"
-if errorlevel 2 set "UPLOAD_FAILED=2"
+set "UPLOAD_RC=%errorlevel%"
+if "%UPLOAD_RC%"=="1" set "UPLOAD_FAILED=1"
+if "%UPLOAD_RC%"=="2" set "UPLOAD_FAILED=2"
+if "%UPLOAD_RC%"=="3" (
+    echo.
+    echo Sin conexion a Plus: el resultado quedo en "pendientes" y se envia
+    echo cuando se configure el endpoint de Plus en scripts\config.json.
+)
+if not "%UPLOAD_RC%"=="0" if not "%UPLOAD_RC%"=="3" if not defined UPLOAD_FAILED set "UPLOAD_FAILED=1"
 
 echo Limpiando dispositivos Bluetooth...
 powershell -NoProfile -Command "$mac = ($env:DEVICE_MAC -replace '[^0-9A-Fa-f]',''); if ($mac.Length -eq 12) { $ErrorActionPreference = 'SilentlyContinue'; Get-PnpDevice -Class Bluetooth | Where-Object { $_.InstanceId -match $mac } | Remove-PnpDevice -Confirm:$false }" >nul 2>&1

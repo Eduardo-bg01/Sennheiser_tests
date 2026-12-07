@@ -45,3 +45,8 @@ final_results_converted.xml
 
 # Golden report used by the C# and Python tests
 !tests/fixtures/Prueba_golden.txt
+calibracion.txt
+calibracion.tmp
+registro_calibracion.csv
+calibracion_dispositivos.txt
+calib_*.wav

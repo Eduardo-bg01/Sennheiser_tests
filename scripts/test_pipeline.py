@@ -307,8 +307,6 @@ def test_leveltest_thresholds_match_python(_):
     assert const("DeadChannelDbfs") == getFinalResults.DEAD_CHANNEL_DBFS
     assert const("BalanceDbHdIe") == getFinalResults.BALANCE_DB_HD_IE
     assert const("BalanceDbOther") == getFinalResults.BALANCE_DB_OTHER
-    import db_chart
-    assert const("AmbientMaxDbfs") == db_chart.SIGNAL_MIN_DBFS
     assert "level_diff <= BalanceLimitDb" in src and '"(HD|IE)[0-9]"' in src
 
 
@@ -337,8 +335,6 @@ def test_leveltest_bench_problems_record_no_verdict(_):
     assert "DiscardAndRepeat(" in flow[flow.index("catch (Exception ex)"):]
     discard = cs_method(src, "private void DiscardAndRepeat(")
     assert 'File.Delete("results.json")' in discard and "Reset();" in discard
-    calib = src[src.index("private void FinishCalibration()"):src.index('File.WriteAllText("calibracion.txt"')]
-    assert "DeadChannels(left.dbfs, right.dbfs)" in calib and "loudest > AmbientMaxDbfs" in calib
 
 
 def test_audiotest_volume_goes_to_the_chosen_output(_):
@@ -410,6 +406,16 @@ def test_converter_upload_failure_is_kept_and_retried(tmp):
     assert "HTTP 503 bad record" in log and "HTTP 200 <ok/>" in log
 
 
+def test_converter_without_plus_shows_payload_and_keeps_it(tmp):
+    (tmp / "final_results.json").write_text(json.dumps({"serial": "0364031120", "distorsion": "PASS"}))
+    off = converter_cli(tmp, "")
+    pending = list((tmp / "pendientes").glob("0364031120_*.xml"))
+    assert off.returncode == 3 and len(pending) == 1, off.stdout
+    assert "<SerialNumber>0364031120</SerialNumber>" in off.stdout and "Respuesta que se espera" in off.stdout
+    retry = converter_cli(tmp, "", "--retry-pending")
+    assert retry.returncode == 1 and pending[0].exists() and "Sin conexion a Plus: 1" in retry.stdout
+
+
 def test_converter_rejected_record_is_set_aside(tmp):
     """A 400 can't succeed on resend: keep the XML, stop retrying, exit 2 for run.bat."""
     received = []
@@ -478,12 +484,54 @@ def test_run_bat_every_stop_is_visible(_):
 
 def test_run_bat_calibration_leaves_no_results(_):
     text = bat_text()
-    block = text[text.index('set "CALIBRATION=1"'):text.index("Calibracion del dia vigente")]
+    block = text[text.index('set "CALIBRATION=1"'):text.index('set "ABORT_CODE=8"')]
     assert block.index("LevelTest.exe") < block.index("del /q results.json")
-    # Yesterday's file is removed first, so a refused calibration stops the run.
-    before = text[text.index('if "%CALIB_NEEDED%"=="1" ('):text.index('set "CALIBRATION=1"')]
-    assert "del /q calibracion.txt" in before
-    assert re.search(r'if not exist calibracion\.txt \(.*?set "ABORT_CODE=8"\s+goto ABORT', block, re.S)
+
+
+def test_run_bat_releases_the_station_per_shift(_):
+    """Only calibracion_turno.py decides; a calibration that does not pass stops the run."""
+    text = bat_text()
+    gate = re.search(r'python "%ROOT%scripts\\calibracion_turno\.py" --estado\s+if errorlevel 1 \(', text)
+    assert gate, "the shift check must run before any unit is tested"
+    assert gate.start() < text.index('start /wait "" "%APP_DIR%BluetoothHeadphoneTest.exe"')
+    after = text[text.index('set "CALIBRATION="'):]
+    assert re.match(r'set "CALIBRATION="\s+del /q results\.json recorded\* resultado\.png >nul 2>&1\s+'
+                    r'python "%ROOT%scripts\\calibracion_turno\.py" --estado\s+if errorlevel 1 \(.*?'
+                    r'set "ABORT_CODE=8"\s+goto ABORT', after, re.S)
+    assert "CALDATE" not in text, "the old once-a-day check must be gone"
+
+
+def test_golden_calibration_on_demand(_):
+    """calibracionGolden.bat runs the same calibration and reports the release like run.bat."""
+    raw = (REPO / "batch" / "calibracionGolden.bat").read_bytes()
+    assert raw.count(b"\n") == raw.count(b"\r\n"), "batch files need CRLF"
+    text = raw.decode().replace("\r\n", "\n")
+    assert text.startswith("@echo off\n")
+    assert re.search(r'set "CALIBRATION=1"\nstart /wait "" "%ROOT%LevelTest\.exe"\nset "CALIBRATION="\n', text)
+    assert re.search(r'python "%ROOT%scripts\\calibracion_turno\.py" --estado\nset "RC=%errorlevel%"', text)
+    assert text.rstrip().endswith("exit /b %RC%")
+    build = (REPO / "batch" / "build-all.bat").read_text().replace("\r\n", "\n")
+    configure = build.index('calibracion_turno.py" --configurar --si-falta\nif errorlevel 1 (')
+    assert configure < build.index('call :copy_asset_folder "%ROOT%scripts"'), "answers must reach bin\\scripts"
+    assert 'copy /Y "%~dp0calibracionGolden.bat" "%BIN_DIR%\\calibracionGolden.bat"' in build
+
+
+CALIBRATION_FORM = REPO / "apps/pruebasAudifonos/LevelTest/HeadPhoneTest2/CalibrationForm.cs"
+
+
+def test_calibration_form_only_records(_):
+    """The form records at 48 kHz and hands everything to calibracion_turno.py."""
+    import calibracion_turno
+    src = CALIBRATION_FORM.read_text(encoding="utf-8-sig")
+    assert int(re.search(r"SampleRate = (\d+);", src).group(1)) == calibracion_turno.SAMPLE_RATE
+    assert "new WaveFormat(CalibrationForm.SampleRate, 16, 2)" in LEVELTEST.read_text(encoding="utf-8-sig")
+    for arg in ("--ruido", "--golden-l", "--golden-r", "--empleado", "--comentarios", "--intento", "--entrada", "--frecuencia-os", "--info"):
+        assert f'"{arg}"' in src, arg
+    # Limits, the record and the release file belong to the script.
+    assert '"calibracion.txt"' not in src and '"registro_calibracion' not in src
+    assert re.search(r"failures >= 2\s*\?.*?Notifique al responsable", src, re.S)
+    program = (LEVELTEST.parent / "Program.cs").read_text(encoding="utf-8-sig")
+    assert 'GetEnvironmentVariable("CALIBRATION") == "1" ? new CalibrationForm() : new Form1()' in program
 
 
 def test_run_bat_volume_belongs_to_the_apps(_):
@@ -496,7 +544,10 @@ def test_run_bat_volume_belongs_to_the_apps(_):
 
 def test_run_bat_reports_rejected_uploads(_):
     text = bat_text().replace("\r\n", "\n")
-    assert 'if errorlevel 1 set "UPLOAD_FAILED=1"\nif errorlevel 2 set "UPLOAD_FAILED=2"' in text
+    assert re.search(r'python "%ROOT%scripts\\converter\.py"\nset "UPLOAD_RC=%errorlevel%"\n'
+                     r'if "%UPLOAD_RC%"=="1" set "UPLOAD_FAILED=1"\nif "%UPLOAD_RC%"=="2" set "UPLOAD_FAILED=2"\n', text)
+    # Offline (3) is a notice, any other unexpected code is a failed upload.
+    assert 'if not "%UPLOAD_RC%"=="0" if not "%UPLOAD_RC%"=="3" if not defined UPLOAD_FAILED set "UPLOAD_FAILED=1"' in text
     assert re.search(r'if "%UPLOAD_FAILED%"=="2" \(.*?pause\s+popd\s+exit /b 9', text, re.S)
     assert "if exist pendientes\\rechazados\\*.xml" in text
     assert "PASSED" not in text.replace("[AUDIO] PASSED", "")
@@ -506,7 +557,7 @@ def test_run_bat_stops_on_python_errors(_):
     lines = [l.strip() for l in bat_text().splitlines()]
     for i, line in enumerate(lines):
         if line.startswith("python ") and "--retry-pending" not in line:
-            assert lines[i + 1].startswith("if errorlevel 1"), line
+            assert lines[i + 1].startswith(("if errorlevel 1", 'set "UPLOAD_RC=%errorlevel%"')), line
 
 
 def test_run_bat_requires_levels_when_leveltest_ran(_):
@@ -531,7 +582,7 @@ def test_run_bat_powershell_has_no_syntax_errors(_):
         if m:
             code = m.group(1).replace('\\"', '"').replace("%ROOT%", "C:\\bench\\")
             snippets.append({"line": n, "code": code})
-    assert len(snippets) >= 10, len(snippets)
+    assert len(snippets) >= 9, len(snippets)   # all of run.bat's PowerShell lines are found
     script = (
         "$errs = @(); foreach ($s in ($env:SNIPPETS | ConvertFrom-Json)) {"
         " $e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput($s.code, [ref]$null, [ref]$e);"

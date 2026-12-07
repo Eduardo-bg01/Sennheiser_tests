@@ -153,10 +153,30 @@ def log_upload(what, detail):
     except OSError:
         pass
 
+# Shown while there is no connection to Plus, so the API can be requested
+# with the exact payload and the replies this script already understands.
+EXPECTED_REPLIES = f"""Respuesta que se espera de Plus:
+  HTTP 2xx                      -> registrado. Pedir que el cuerpo traiga un ID o codigo de exito
+                                   (hoy cualquier 2xx cuenta como subido).
+  {('HTTP ' + '/'.join(map(str, sorted(REJECT_CODES)))).ljust(30)}-> el registro esta mal: va a pendientes\\rechazados y no se reintenta.
+                                   Pedir codigo de falla y motivo en el cuerpo.
+  HTTP 401/403/404/408/429/5xx  -> problema de estacion o servidor: se reintenta en la siguiente prueba.
+  Sin respuesta en 15 s         -> se reintenta. Pedir que reenviar el mismo serial no duplique el registro."""
+
+def print_offline(xml_str):
+    print('=' * 70)
+    print(' SIN CONEXION A PLUS (debug): este resultado NO se envio.')
+    print('=' * 70)
+    print('Informacion que se enviaria:')
+    print('  POST <endpoint de Plus>   Content-Type: application/xml')
+    print(xml_str)
+    print(EXPECTED_REPLIES)
+    print('=' * 70)
+
 def upload(xml_str, label=''):
-    """Return (status, detail); status is 'ok', 'retry' or 'rejected'."""
+    """Return (status, detail); status is 'ok', 'retry', 'rejected' or 'offline'."""
     if not API_ENDPOINT:
-        return 'retry', 'no API endpoint configured (see config.json)'
+        return 'offline', 'no API endpoint configured (see config.json)'
     headers = {'Content-Type':'application/xml'}
     req = urllib.request.Request(API_ENDPOINT, data=xml_str.encode('utf-8'), headers=headers, method='POST')
     try:
@@ -190,8 +210,12 @@ def save_pending(xml_str, serial, folder=PENDING_DIR):
 
 def retry_pending():
     """Upload XMLs left by earlier failed runs. Returns the number still pending."""
+    pending = sorted(PENDING_DIR.glob('*.xml'))
+    if not API_ENDPOINT:
+        print(f'Sin conexion a Plus: {len(pending)} resultado(s) esperando en {PENDING_DIR}.')
+        return len(pending)
     left = 0
-    for path in sorted(PENDING_DIR.glob('*.xml')):
+    for path in pending:
         status, detail = upload(path.read_text(encoding='utf-8'), path.name)
         if status == 'ok':
             path.unlink()
@@ -236,6 +260,12 @@ def run():
             print('Upload error:', detail)
             print('Guardado (no se reintenta):', path)
             sys.exit(2)
+        elif status == 'offline':
+            print_offline(xml_str)
+            path = save_pending(xml_str, serial)
+            print('Upload status: OFFLINE (sin conexion a Plus)')
+            print('Guardado para enviar cuando haya conexion:', path)
+            sys.exit(3)
         else:
             path = save_pending(xml_str, serial)
             print('Upload status: FAILED')
