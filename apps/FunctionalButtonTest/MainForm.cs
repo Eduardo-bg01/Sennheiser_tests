@@ -83,7 +83,7 @@ namespace BluetoothHeadphoneTest
                 {
                     foreach (var rec in _session.Records)
                     {
-                        if (rec.Result != TestResult.Pending || rec.Timestamp.HasValue)
+                        if (rec.IsApplicable && (rec.Result != TestResult.Pending || rec.Timestamp.HasValue))
                         {
                             hasActivity = true;
                             break;

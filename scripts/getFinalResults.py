@@ -20,8 +20,6 @@ FILE_PATTERN_TIME_END = "tiempo2.txt"
 
 # Audio measurement thresholds
 CHANNEL_BALANCE_THRESHOLD = 2  # dB difference acceptable
-VOLUME_MIN = -30  # dB - minimum acceptable level
-VOLUME_MAX = -10  # dB - maximum acceptable level
 CLIPPING_THRESHOLD = 0  # dB - any level above 0 is clipping
 
 # Test result constants
@@ -29,19 +27,20 @@ RESULT_PASS = "PASS"
 RESULT_FAIL = "FAIL"
 RESULT_TRUE = "True"
 
-# Bluetooth test field names
-BT_FIELD_CONNECTION = "Conexión Bluetooth"
-BT_FIELD_PLAY_PAUSE = "Play / Pausa"
-BT_FIELD_PREVIOUS = "Anterior"
-BT_FIELD_NEXT = "Siguiente"
-BT_FIELD_VOLUME_UP = "Subir Volumen"
-BT_FIELD_VOLUME_DOWN = "Bajar Volumen"
+# Row names in Prueba_*.txt (TestSession.BuildRecords) -> result field
+BT_FIELDS = {
+    "Conexión Bluetooth": "bluetooth",
+    "Play / Pausa": "play_pausa",
+    "Anterior": "anterior",
+    "Siguiente": "siguiente",
+    "Subir Volumen": "subir_volumen",
+    "Bajar Volumen": "bajar_volumen",
+}
+BT_RESULT_TOKENS = ("PASS", "FAIL", "N/A", "PEND")
 
 # Microphone result field name
 MIC_FIELD_RESULT = "Resultado"
 
-# All possible Bluetooth and level fields
-BT_RESULT_FIELDS = ["bluetooth", "play_pausa", "anterior", "siguiente", "subir_volumen", "bajar_volumen"]
 LEVEL_RESULT_FIELDS = ["left_dbfs", "left_peak", "right_dbfs", "right_peak", "balance", "volume", "clipping", "deteccion_senal"]
 
 def first_match(pattern):
@@ -62,19 +61,6 @@ def read_text_file(path):
     with open(path, "r", encoding="utf-8", errors="ignore") as f:
         return f.read().lstrip("\ufeff")
 
-def normalize_model(name):
-    """Strip non-alphanumerics and lowercase, for model matching."""
-    return "".join(c for c in (name or "").lower() if c.isalnum())
-
-def read_device_model(btfile):
-    """Extract device model name from the Bluetooth report's Dispositivo line."""
-    if not btfile:
-        return ""
-    for line in read_text_file(btfile).splitlines():
-        if "Dispositivo" in line:
-            return line.split(":", 1)[-1].strip()
-    return ""
-
 def read_ms_file(path):
     """Read millisecond timestamp from file."""
     if os.path.exists(path):
@@ -87,32 +73,20 @@ def read_ms_file(path):
             pass
     return None
 
-def parse_bluetooth_results(filepath, missing):
-    """Extract Bluetooth test results from report file."""
-    results = {}
+def parse_bluetooth_results(filepath):
+    """Read the six button results. A missing or unreadable row counts as FAIL."""
+    results = {field: RESULT_FAIL for field in BT_FIELDS.values()}
     for line in read_text_file(filepath).splitlines():
-        if BT_FIELD_CONNECTION in line:
-            parts = line.split()
-            results["bluetooth"] = parts[2] if len(parts) > 2 else missing
-        elif BT_FIELD_PLAY_PAUSE in line:
-            parts = line.split()
-            results["play_pausa"] = parts[3] if len(parts) > 3 else missing
-        elif BT_FIELD_PREVIOUS in line:
-            parts = line.split()
-            results["anterior"] = parts[1] if len(parts) > 1 else missing
-        elif BT_FIELD_NEXT in line:
-            parts = line.split()
-            results["siguiente"] = parts[1] if len(parts) > 1 else missing
-        elif BT_FIELD_VOLUME_UP in line:
-            parts = line.split()
-            results["subir_volumen"] = parts[2] if len(parts) > 2 else missing
-        elif BT_FIELD_VOLUME_DOWN in line:
-            parts = line.split()
-            results["bajar_volumen"] = parts[2] if len(parts) > 2 else missing
+        row = line.strip()
+        for name, field in BT_FIELDS.items():
+            if row.startswith(name):
+                tokens = [t for t in row[len(name):].split() if t in BT_RESULT_TOKENS]
+                if tokens:
+                    results[field] = tokens[0]
     return results
 
 def analyze_audio_levels(measurements):
-    """Analyze audio measurements for volume, balance, and clipping."""
+    """Analyze audio measurements for balance and clipping."""
     results = {}
     left_dbfs = None
     right_dbfs = None
@@ -131,17 +105,11 @@ def analyze_audio_levels(measurements):
             results["right_dbfs"] = right_dbfs
             results["right_peak"] = right_peak
     
-    # Check channel balance
     if left_dbfs is not None and right_dbfs is not None:
         diff = abs(right_dbfs - left_dbfs)
         results["balance"] = RESULT_PASS if diff <= CHANNEL_BALANCE_THRESHOLD else RESULT_FAIL
-        
-        # Check volume levels
-        left_ok = VOLUME_MIN <= left_dbfs <= VOLUME_MAX
-        right_ok = VOLUME_MIN <= right_dbfs <= VOLUME_MAX
-        results["volume"] = RESULT_PASS if (left_ok and right_ok) else RESULT_FAIL
-    
-    # Check for clipping
+
+
     if left_peak is not None and right_peak is not None:
         peak = max(left_peak, right_peak)
         results["clipping"] = RESULT_PASS if peak <= CLIPPING_THRESHOLD else RESULT_FAIL
@@ -193,14 +161,8 @@ def main():
             audio_analysis["deteccion_senal"] = final_results["distorsion"]
         else:
             audio_analysis["deteccion_senal"] = missing
-        # Volume es N/A para TODOS los HD e IE: audifonos analogicos sin control
-        # de volumen propio que medir. Un prefijo no puede desincronizarse de una
-        # lista de nombres, que es como se separaron antes hd660s vs "HD 660S2".
-        # "hdr175" empieza con "hd" pero nunca llega aqui: results.json solo lo
-        # escribe LevelTest, que run.bat solo lanza si DEVICE_NAME cumple (HD|IE)[0-9].
-        model = normalize_model(read_device_model(btfile))
-        if model.startswith("hd") or model.startswith("ie"):
-            audio_analysis["volume"] = "N/A"
+        # LevelTest solo corre para HD/IE (run.bat), que no tienen control de volumen.
+        audio_analysis["volume"] = "N/A"
         final_results.update(audio_analysis)
     elif args.some:
         for field in LEVEL_RESULT_FIELDS:
@@ -211,10 +173,10 @@ def main():
         final_results["clipping"] = missing
     
     if btfile:
-        bt_results = parse_bluetooth_results(btfile, missing)
+        bt_results = parse_bluetooth_results(btfile)
         final_results.update(bt_results)
     elif args.some:
-        for field in BT_RESULT_FIELDS:
+        for field in BT_FIELDS.values():
             final_results[field] = missing
     
     # Read microphone test

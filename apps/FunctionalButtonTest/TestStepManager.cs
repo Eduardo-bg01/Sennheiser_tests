@@ -8,7 +8,6 @@ namespace BluetoothHeadphoneTest
     public class TestStepManager
     {
         public int TotalTests { get; private set; } = 7;
-        public static int ActiveTotalTests { get; private set; } = 7;
 
         private readonly MainForm form;
         private TestPanel currentPanel;
@@ -52,7 +51,6 @@ namespace BluetoothHeadphoneTest
 
             _steps = BuildSteps(profile);
             TotalTests = _steps.Count;
-            ActiveTotalTests = TotalTests;
 
             AppCommandRouter.Unregister();
             AppCommandRouter.Register(form.Handle);
@@ -73,18 +71,18 @@ namespace BluetoothHeadphoneTest
                 steps.Add(() => new PlayPausePanel());
 
             if (profile.HasPreviousTrack)
-                steps.Add(() => new TrackPanel(4, "Canción Anterior ◀◀", "⏮", "previous.gif",
+                steps.Add(() => new TrackPanel("Canción Anterior ◀◀", "⏮", "previous.gif",
                     System.Windows.Forms.Keys.MediaPreviousTrack, "Pista Anterior"));
 
             if (profile.HasNextTrack)
-                steps.Add(() => new TrackPanel(5, "Canción Siguiente ▶▶", "⏭", "next.gif",
+                steps.Add(() => new TrackPanel("Canción Siguiente ▶▶", "⏭", "next.gif",
                     System.Windows.Forms.Keys.MediaNextTrack, "Pista Siguiente"));
 
             if (profile.HasVolumeUp)
-                steps.Add(() => new VolumePanel(6, "Subir Volumen (+)", "🔊", "volumeup.gif", isUp: true));
+                steps.Add(() => new VolumePanel("Subir Volumen (+)", "🔊", "volumeup.gif", isUp: true));
 
             if (profile.HasVolumeDown)
-                steps.Add(() => new VolumePanel(7, "Bajar Volumen (−)", "🔉", "volumedown.gif", isUp: false));
+                steps.Add(() => new VolumePanel("Bajar Volumen (−)", "🔉", "volumedown.gif", isUp: false));
 
             return steps;
         }
@@ -104,6 +102,8 @@ namespace BluetoothHeadphoneTest
             }
 
             var panel = _steps[index]();
+            if (index > 0)
+                panel.SetTestNumber(index, _steps.Count - 1);
 
             panel.TestCompleted += (passed) => OnTestAutoCompleted(index, passed);
 

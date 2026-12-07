@@ -21,6 +21,11 @@ for %%p in (AskForSerial2.exe AudioTest.exe BluetoothHeadphoneTest.exe MicroTest
 del /q Prueba_* results.json MicroTest_* test_results* hearingPass* recorded* final_results* tiempo* diferen* resultado.png >nul 2>&1
 if not defined SKIP_SERIAL_PROMPT del /q serial* >nul 2>&1
 
+if exist pendientes\*.xml (
+    echo Reintentando resultados que no se subieron antes...
+    python "%ROOT%scripts\converter.py" --retry-pending
+)
+
 :: Verify all required executables exist
 set "NEEDED=AskForSerial2.exe BluetoothHeadphoneTest.exe AudioTest.exe VolumeHelper.exe LevelTest.exe"
 if /i "%RUN_MICROPHONE%"=="1" set "NEEDED=!NEEDED! MicroTestCloud.exe"
@@ -53,6 +58,7 @@ if "%CALIB_NEEDED%"=="1" (
     set "CALIBRATION=1"
     start /wait "" "%APP_DIR%LevelTest.exe"
     set "CALIBRATION="
+    del /q results.json recorded* resultado.png >nul 2>&1
 ) else (
     echo Calibracion del dia vigente ^(calibracion.txt: !CALDATE!^).
 )
@@ -92,18 +98,11 @@ set /a CONTROLS_ATTEMPTS=0
 :RETRY_CONTROLS
 set /a CONTROLS_ATTEMPTS+=1
 start /wait "" "%APP_DIR%BluetoothHeadphoneTest.exe"
-call :wait_for_result_file "Prueba_*.txt" "%APP_DIR%Prueba_*.txt" 5
+call :wait_for_result_file "Prueba_*.txt" 5
 if exist Prueba_*.txt (
     echo [CONTROLS] PASSED
-    for /f "usebackq delims=" %%a in (`powershell -NoProfile -Command "$line = (Select-String -Path Prueba_*.txt -Pattern 'Dispositivo').Line; $name = $line.Substring($line.IndexOf(':') + 1).Trim(); Write-Output $name"`) do set "DEVICE_NAME=%%a"
-    call :detect_level_test
-    call :set_audio_volume
-    goto TEST_AUDIO
-)
-if exist "%APP_DIR%Prueba_*.txt" (
-    copy "%APP_DIR%Prueba_*.txt" . >nul 2>&1
-    echo [CONTROLS] PASSED
-    for /f "usebackq delims=" %%a in (`powershell -NoProfile -Command "$line = (Select-String -Path Prueba_*.txt -Pattern 'Dispositivo').Line; $name = $line.Substring($line.IndexOf(':') + 1).Trim(); Write-Output $name"`) do set "DEVICE_NAME=%%a"
+    for /f "usebackq delims=" %%a in (`powershell -NoProfile -Command "$line = (Select-String -Path Prueba_*.txt -Pattern 'Dispositivo' | Select-Object -First 1).Line; $line.Substring($line.IndexOf(':') + 1).Trim()"`) do set "DEVICE_NAME=%%a"
+    for /f "usebackq delims=" %%a in (`powershell -NoProfile -Command "$line = (Select-String -Path Prueba_*.txt -Pattern '^MAC' | Select-Object -First 1).Line; $line.Substring($line.IndexOf(':') + 1).Trim()"`) do set "DEVICE_MAC=%%a"
     call :detect_level_test
     call :set_audio_volume
     goto TEST_AUDIO
@@ -152,13 +151,8 @@ set /a MIC_ATTEMPTS=0
 :RETRY_MICROPHONE
 set /a MIC_ATTEMPTS+=1
 start /wait "" "%APP_DIR%MicroTestCloud.exe"
-call :wait_for_result_file "MicroTest_*.txt" "%APP_DIR%MicroTest_*.txt" 5
+call :wait_for_result_file "MicroTest_*.txt" 5
 if exist MicroTest_*.txt (
-    echo [MICROPHONE] PASSED
-    goto SETUP_VOLUME
-)
-if exist "%APP_DIR%MicroTest_*.txt" (
-    copy "%APP_DIR%MicroTest_*.txt" . >nul 2>&1
     echo [MICROPHONE] PASSED
     goto SETUP_VOLUME
 )
@@ -200,16 +194,40 @@ for /f %%i in ('powershell -command "[int64](Get-Date).ToUniversalTime().Subtrac
 echo %timestamp% > tiempo2.txt
 
 python "%ROOT%scripts\getFinalResults.py" --some
+if errorlevel 1 (
+    echo.
+    echo ************************************************************
+    echo  ERROR: no se pudieron generar los resultados de esta unidad.
+    echo  La unidad NO fue registrada. Avise al supervisor.
+    echo ************************************************************
+    pause
+    popd
+    exit /b 6
+)
 
 for /f "delims=" %%i in ('powershell -command "$t1 = Get-Content tiempo1.txt; $t2 = Get-Content tiempo2.txt; [math]::Round(($t2 - $t1)/60000,2)"') do set diff_min=%%i
 echo %diff_min% > diferencia_minutos.txt
 
+set "UPLOAD_FAILED="
 python "%ROOT%scripts\converter.py"
+if errorlevel 1 set "UPLOAD_FAILED=1"
 
 echo Limpiando dispositivos Bluetooth...
-powershell -NoProfile -Command "$ErrorActionPreference = 'SilentlyContinue'; Get-PnpDevice -Class Bluetooth | Where-Object { $_.FriendlyName -and $_.FriendlyName -notmatch 'Radio|Adapter|Enumerator|LE Enumerator|Microsoft|Intel|Qualcomm|Broadcom' } | Remove-PnpDevice -Confirm:$false -Force" >nul 2>&1
+powershell -NoProfile -Command "$mac = ($env:DEVICE_MAC -replace '[^0-9A-Fa-f]',''); if ($mac.Length -eq 12) { $ErrorActionPreference = 'SilentlyContinue'; Get-PnpDevice -Class Bluetooth | Where-Object { $_.InstanceId -match $mac } | Remove-PnpDevice -Confirm:$false }" >nul 2>&1
 
 powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%show_bluetooth.ps1" -Mode disconnect
+
+if defined UPLOAD_FAILED (
+    echo.
+    echo ************************************************************
+    echo  ATENCION: el resultado NO se subio a la nube.
+    echo  Quedo guardado en la carpeta "pendientes" y se reintentara
+    echo  automaticamente al iniciar la siguiente prueba.
+    echo ************************************************************
+    pause
+    popd
+    exit /b 7
+)
 
 echo.
 echo Pruebas completadas. Tiempo total: %diff_min% min
@@ -239,13 +257,11 @@ exit /b 0
 
 :wait_for_result_file
 set "LOCAL_PATTERN=%~1"
-set "APP_PATTERN=%~2"
-set /a MAX_WAIT=%~3
+set /a MAX_WAIT=%~2
 set /a ELAPSED=0
 
 :wait_for_result_file_loop
 if exist "%LOCAL_PATTERN%" exit /b 0
-if exist "%APP_PATTERN%" exit /b 0
 if !ELAPSED! GEQ !MAX_WAIT! exit /b 1
 timeout /t 1 /nobreak >nul
 set /a ELAPSED+=1

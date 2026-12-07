@@ -37,3 +37,6 @@ __pycache__/
 scripts/config.json
 
 .log
+.DS_Store
+pendientes/
+final_results_converted.xml

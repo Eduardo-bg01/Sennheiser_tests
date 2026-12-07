@@ -283,6 +283,7 @@ namespace AudioTest
                 }
 
                 SaveConnectionSummary();
+                bool allPassed = connectionResults.All(r => r.passed);
                 var connNames = string.Join(", ", ConnectionTypes);
                 MessageBox.Show(
                     "Se completaron las pruebas para las " + ConnectionTypes.Length +
@@ -292,7 +293,7 @@ namespace AudioTest
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
 
-                File.WriteAllText("hearingPassResults.txt", passed.ToString());
+                File.WriteAllText("hearingPassResults.txt", allPassed.ToString());
                 Application.Exit();
                 return;
             }

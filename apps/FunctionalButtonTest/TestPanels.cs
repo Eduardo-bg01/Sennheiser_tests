@@ -24,6 +24,9 @@ namespace BluetoothHeadphoneTest
         public event Action<bool> TestCompleted;
         protected void FireTestCompleted(bool passed) => TestCompleted?.Invoke(passed);
 
+        public void SetTestNumber(int current, int total) =>
+            labelTestNumber.Text = $"PRUEBA {current} / {total}";
+
         protected Panel card;
         protected Label labelTestNumber;
         protected Label labelTestName;
@@ -34,7 +37,7 @@ namespace BluetoothHeadphoneTest
 
         protected MiniPlayerWidget Player;
 
-        protected TestPanel(int number, string name, string icon, bool withPlayer = false)
+        protected TestPanel(string name, string icon, bool withPlayer = false)
         {
             BackColor = BgDark;
             Padding = new Padding(16);
@@ -48,9 +51,6 @@ namespace BluetoothHeadphoneTest
 
             labelTestNumber = new Label
             {
-                Text = number > 1
-                    ? $"PRUEBA {number - 1} / {TestStepManager.ActiveTotalTests - 1}"
-                    : $"PRUEBA {number} / {TestStepManager.ActiveTotalTests - 1}",
                 Font = new Font("Segoe UI", 9f, FontStyle.Bold),
                 ForeColor = AccentCyan,
                 BackColor = ColorTranslator.FromHtml("#E0F4FA"),
@@ -520,7 +520,7 @@ namespace BluetoothHeadphoneTest
 
     public class HeadphonesOnPanel : TestPanel
     {
-        public HeadphonesOnPanel() : base(2, "Coloque los audífonos", "🎧")
+        public HeadphonesOnPanel() : base("Coloque los audífonos", "🎧")
         {
             labelTestNumber.Text = "PREPARACIÓN";
             labelTestNumber.BackColor = ColorTranslator.FromHtml("#FFF8E0");
@@ -622,7 +622,7 @@ namespace BluetoothHeadphoneTest
         private string _targetMac;
         private Label _lblDeviceName;
 
-        public BluetoothConnectionPanel() : base(1, "Conexión Bluetooth", "🔵")
+        public BluetoothConnectionPanel() : base("Conexión Bluetooth", "🔵")
         {
             MakeStep(1, "Encienda los audífonos — el LED debe parpadear en AZUL.", 14);
             MakeStep(2, "Asegúrese de que el audífono ya esté PAREADO con este equipo.", 56);
@@ -698,7 +698,7 @@ namespace BluetoothHeadphoneTest
         private bool _resumeDetected = false;
         private bool _done = false;
 
-        public PlayPausePanel() : base(3, "Play / Pausa", "⏯", withPlayer: true)
+        public PlayPausePanel() : base("Play / Pausa", "⏯", withPlayer: true)
         {
             MakeStep(1, "El reproductor está activo. Presione Play/Pausa en el audífono.", 14);
             MakeStep(2, "El audio debe PAUSAR — el reproductor lo mostrará.", 56);
@@ -756,9 +756,9 @@ namespace BluetoothHeadphoneTest
         private bool _done = false;
         private readonly Keys _targetKey;
 
-        public TrackPanel(int number, string name, string icon, string gif,
+        public TrackPanel(string name, string icon, string gif,
                           Keys targetKey, string commandName)
-            : base(number, name, icon, withPlayer: true)
+            : base(name, icon, withPlayer: true)
         {
             _targetKey = targetKey;
 
@@ -815,8 +815,8 @@ namespace BluetoothHeadphoneTest
         private bool _completed;
         private readonly bool _isUp;
 
-        public VolumePanel(int number, string name, string icon, string gif, bool isUp)
-            : base(number, name, icon, withPlayer: true)
+        public VolumePanel(string name, string icon, string gif, bool isUp)
+            : base(name, icon, withPlayer: true)
         {
             _isUp = isUp;
             string verb = isUp ? "suba" : "baje";

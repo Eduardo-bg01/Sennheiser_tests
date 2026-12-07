@@ -115,11 +115,6 @@ namespace BluetoothHeadphoneTest
 
         };
 
-        private static readonly string[] SpeakerKeywords = new[]
-        {
-            "Speaker", "Altavoz", "Bocina"
-        };
-
         public static List<BluetoothDeviceInfo> GetPairedDevices()
         {
             var list = new List<BluetoothDeviceInfo>();
@@ -204,15 +199,7 @@ namespace BluetoothHeadphoneTest
                             ConnectionType = DeviceConnectionType.WiredJack,
                             SelectedJackModel = null
                         });
-                        continue;
                     }
-
-                    bool isSpeaker = false;
-                    foreach (var kw in SpeakerKeywords)
-                        if (name.IndexOf(kw, StringComparison.OrdinalIgnoreCase) >= 0)
-                        { isSpeaker = true; break; }
-                    if (isSpeaker) continue;
-
                 }
             }
             catch { }

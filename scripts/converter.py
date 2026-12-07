@@ -4,7 +4,10 @@ import xml.etree.ElementTree as ET
 import argparse
 from datetime import datetime, timezone
 import os
+import sys
 from pathlib import Path
+
+PENDING_DIR = Path('pendientes')
 
 def load_config():
     cfg = {}
@@ -51,30 +54,6 @@ def load_json(path):
     """Load JSON file with UTF-8 encoding."""
     with open(path, 'r', encoding='utf-8') as f:
         return json.load(f)
-
-def find_input_file(input_arg):
-    """Find final_results.json in current or parent directories."""
-    if input_arg:
-        return input_arg
-
-    target = 'final_results.json'
-    cwd = Path.cwd()
-    script_dir = Path(__file__).resolve().parent
-
-    search_roots = [cwd]
-    if script_dir != cwd:
-        search_roots.append(script_dir)
-
-    visited = set()
-    for root in search_roots:
-        if root in visited:
-            continue
-        visited.add(root)
-        for dirpath, _, filenames in os.walk(root):
-            if target in filenames:
-                return str(Path(dirpath) / target)
-
-    raise FileNotFoundError(f'Could not find {target}.')
 
 def current_timestamp():
     return datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
@@ -159,24 +138,52 @@ def save(xml_str,path):
         f.write(xml_str)
 
 def upload(xml_str):
+    """Return None on success, or the error text."""
+    if not API_ENDPOINT:
+        return 'no API endpoint configured (see config.json)'
     headers = {'Content-Type':'application/xml'}
     req = urllib.request.Request(API_ENDPOINT, data=xml_str.encode('utf-8'), headers=headers, method='POST')
     try:
         with urllib.request.urlopen(req, timeout=15) as r:
-            return r.status, r.read().decode('utf-8', errors='replace')
+            r.read()
+            return None
     except Exception as exc:
-        return None, str(exc)
+        return str(exc)
+
+def save_pending(xml_str, serial):
+    PENDING_DIR.mkdir(exist_ok=True)
+    stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    path = PENDING_DIR / f'{serial or "sin_serial"}_{stamp}.xml'
+    save(xml_str, path)
+    return path
+
+def retry_pending():
+    """Upload XMLs left by earlier failed runs. Returns the number still pending."""
+    left = 0
+    for path in sorted(PENDING_DIR.glob('*.xml')):
+        error = upload(path.read_text(encoding='utf-8'))
+        if error is None:
+            path.unlink()
+            print(f'Subido: {path.name}')
+        else:
+            left += 1
+            print(f'Sigue pendiente: {path.name} ({error})')
+    return left
 
 def run():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--input', default=None)
+    parser.add_argument('--input', default='final_results.json')
     parser.add_argument('--output', default='final_results_converted.xml')
     parser.add_argument('--no-upload', action='store_true', help='skip API upload')
     parser.add_argument('--no-save', action='store_true')
+    parser.add_argument('--retry-pending', action='store_true',
+                        help='only re-upload XMLs saved in pendientes/')
     args = parser.parse_args()
 
-    input_path = find_input_file(args.input)
-    data = load_json(input_path)
+    if args.retry_pending:
+        sys.exit(1 if retry_pending() else 0)
+
+    data = load_json(args.input)
 
     xml_elem = build_xml(data)
     xml_str = pretty_with_ns(xml_elem)
@@ -185,16 +192,15 @@ def run():
         save(xml_str, args.output)
 
     if not args.no_upload:
-        if not API_ENDPOINT:
-            print('Upload status: FAILED')
-            print('Upload error: no API endpoint configured (see config.json)')
+        error = upload(xml_str)
+        if error is None:
+            print('Upload status: OK')
         else:
-            code, text = upload(xml_str)
-            if code is None:
-                print('Upload status: FAILED')
-                print('Upload error:', text)
-            else:
-                print('Upload status:', code)
+            path = save_pending(xml_str, data.get('serial'))
+            print('Upload status: FAILED')
+            print('Upload error:', error)
+            print('Guardado para reintentar:', path)
+            sys.exit(1)
 
 if __name__=='__main__':
     run()

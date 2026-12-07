@@ -123,6 +123,9 @@ AudioTest writes `hearingPassResults.txt` containing `True` or `False`
 `getFinalResults.py` maps the file to `distorsion` and additionally emits
 `audio_fail = FAIL` so the uploaded XML carries a dedicated failing subtest.
 
+RS models test several inputs in one session; the file is `True` only if
+**every** input passed.
+
 ## Result files
 
 ### `results.json` (per-run, produced by db_chart.py)
@@ -158,8 +161,17 @@ AudioTest writes `hearingPassResults.txt` containing `True` or `False`
 ### Overall PASS/FAIL rule
 
 `converter.py` marks the record **FAIL** if any string-valued field equals
-`FAIL`. `N/A` is neutral by design (model-exempt or disabled tests). Numeric
+`FAIL` or `PEND`. `N/A` is neutral by design (model-exempt or disabled tests). Numeric
 fields are informational; their pass/fail logic lives in `getFinalResults.py`.
+A button row missing or unreadable in `Prueba_*.txt` counts as `FAIL`.
+
+### When the upload fails
+
+`converter.py` saves the XML to `pendientes\<serial>_<time>.xml` and exits with
+code 1. `run.bat` shows a warning, pauses, and exits with code 7. At the start of
+the next run, every file in `pendientes\` is uploaded again and deleted once
+it succeeds. If `getFinalResults.py` fails, `run.bat` stops with code 6 and the
+unit is **not** registered: retest it.
 
 ## Scripts
 
@@ -214,3 +226,4 @@ converter saves the XML but skips the upload with a warning.
 | Calibration warning about loud ambient | Background music, mic gain too high, or E.A.R.S. disconnected. Fix before testing. |
 | Unit uploaded as FAIL unexpectedly | Inspect `final_results.json`: some subtest is exactly `FAIL` (including `deteccion_senal` / `audio_fail`). |
 | Upload status: FAILED (no endpoint) | Set `endpoint` in `scripts/config.json` or `AZURE_API_ENDPOINT`. |
+| Files piling up in `pendientes\` | Station cannot reach the API. They upload automatically once it can. |

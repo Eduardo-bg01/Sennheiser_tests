@@ -6,6 +6,7 @@ No frameworks, plain asserts. Exits non-zero on failure.
 """
 import json
 import math
+import os
 import random
 import struct
 import sys
@@ -149,7 +150,7 @@ def test_analyze_audio_levels(_):
         {"channel": "Right", "dbfs": -21.0, "peak_dbfs": -4.0},
     ]
     res = getFinalResults.analyze_audio_levels(good)
-    assert res["balance"] == "PASS" and res["volume"] == "PASS" and res["clipping"] == "PASS"
+    assert res["balance"] == "PASS" and res["clipping"] == "PASS"
 
     bad = [
         {"channel": "Left", "dbfs": -20.0, "peak_dbfs": -3.0},
@@ -157,6 +158,80 @@ def test_analyze_audio_levels(_):
     ]
     res = getFinalResults.analyze_audio_levels(bad)
     assert res["balance"] == "FAIL" and res["clipping"] == "FAIL"
+
+
+def button_report(rows, device="Momentum 4", mac="AA:BB:CC:DD:EE:FF"):
+    """Same layout as TestSession.BuildReportText in FunctionalButtonTest."""
+    sep = "\u2500" * 54
+    lines = [f"Dispositivo : {device}", f"MAC         : {mac}", "Fecha       : 07/12/2026  10:00", "",
+             sep, f"  {'PRUEBA':<32} {'RESULTADO':<10} HORA", sep]
+    for name, res in rows:
+        time = "\u2014" if res == "N/A" else "10:00:01"
+        lines.append(f"  {name:<32} {res:<10} {time}")
+    lines += [sep, sep, "  Resultado final: FALLIDO  (0/0)  \u2022  N/A: 0"]
+    return "\ufeff" + "\n".join(lines) + "\n"
+
+
+ALL_ROWS = ["Conexión Bluetooth", "Play / Pausa", "Anterior", "Siguiente", "Subir Volumen", "Bajar Volumen"]
+
+
+def test_button_report_every_row(tmp):
+    for i, failing in enumerate(ALL_ROWS):
+        rows = [(n, "FAIL" if n == failing else ("N/A" if n == "Anterior" else "PASS")) for n in ALL_ROWS]
+        path = tmp / f"Prueba_{i}.txt"
+        path.write_text(button_report(rows), encoding="utf-8")
+        res = getFinalResults.parse_bluetooth_results(str(path))
+        field = getFinalResults.BT_FIELDS[failing]
+        assert res[field] == "FAIL", (failing, res)
+        assert all(v in ("PASS", "N/A") for k, v in res.items() if k != field), res
+
+
+def test_button_report_missing_row_is_fail(tmp):
+    rows = [(n, "PASS") for n in ALL_ROWS if n != "Play / Pausa"]
+    path = tmp / "Prueba_missing.txt"
+    path.write_text(button_report(rows), encoding="utf-8")
+    assert getFinalResults.parse_bluetooth_results(str(path))["play_pausa"] == "FAIL"
+
+
+def run_pipeline(tmp, button_rows, hearing):
+    """getFinalResults.py --some in a clean folder, then the overall XML verdict."""
+    work = tmp / f"run_{len(list(tmp.iterdir()))}"
+    work.mkdir()
+    (work / "serial.txt").write_text("0364031120")
+    (work / "hearingPassResults.txt").write_text(hearing)
+    (work / "Prueba_Momentum 4_20261207_1000.txt").write_text(button_report(button_rows), encoding="utf-8")
+    old_cwd, old_argv = os.getcwd(), sys.argv
+    try:
+        os.chdir(work)
+        sys.argv = ["getFinalResults.py", "--some"]
+        getFinalResults.main()
+        data = json.loads((work / "final_results.json").read_text())
+    finally:
+        os.chdir(old_cwd)
+        sys.argv = old_argv
+    assert data["serial"] == "0364031120"
+    return xml_result(data)
+
+
+def test_pipeline_verdict(tmp):
+    good = [(n, "PASS") for n in ALL_ROWS]
+    assert run_pipeline(tmp, good, "True") == "PASS"
+    assert run_pipeline(tmp, good, "False") == "FAIL"
+    assert run_pipeline(tmp, [(n, "FAIL" if n == "Siguiente" else "PASS") for n in ALL_ROWS], "True") == "FAIL"
+    assert run_pipeline(tmp, [(n, "PEND" if n == "Bajar Volumen" else "PASS") for n in ALL_ROWS], "True") == "FAIL"
+
+
+def test_failed_upload_is_kept(tmp):
+    old_cwd, old_endpoint = os.getcwd(), converter.API_ENDPOINT
+    try:
+        os.chdir(tmp)
+        converter.API_ENDPOINT = ""
+        path = converter.save_pending("<xml/>", "0364031120")
+        assert path.exists()
+        assert converter.retry_pending() == 1 and path.exists()
+    finally:
+        converter.API_ENDPOINT = old_endpoint
+        os.chdir(old_cwd)
 
 
 def main():

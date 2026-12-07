@@ -160,6 +160,11 @@ namespace BluetoothHeadphoneTest
                 string currentDir = Directory.GetCurrentDirectory();
                 string basePath = Path.Combine(baseDir, fileName);
 
+                // Un solo reporte por unidad: una nueva prueba reemplaza a la anterior.
+                foreach (string dir in new[] { baseDir, currentDir })
+                    foreach (string old in Directory.GetFiles(dir, "Prueba_*.txt"))
+                        File.Delete(old);
+
                 File.WriteAllText(basePath, BuildReportText(), Encoding.UTF8);
 
                 if (!string.Equals(baseDir, currentDir, StringComparison.OrdinalIgnoreCase))
