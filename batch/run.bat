@@ -32,7 +32,8 @@ if /i "%RUN_MICROPHONE%"=="1" set "NEEDED=!NEEDED! MicroTestCloud.exe"
 for %%f in (!NEEDED!) do (
     if not exist "%APP_DIR%%%f" (
         echo Error: %%f no encontrado. Ejecuta build-all.bat primero.
-        exit /b 1
+        set "ABORT_CODE=1"
+        goto ABORT
     )
 )
 
@@ -79,13 +80,15 @@ echo %timestamp% > tiempo1.txt
 if defined SKIP_SERIAL_PROMPT (
     if not exist serial.txt (
         echo Error: serial.txt requerido con SKIP_SERIAL_PROMPT activo.
-        exit /b 1
+        set "ABORT_CODE=1"
+        goto ABORT
     )
 ) else (
     start /wait "" "%APP_DIR%AskForSerial2.exe"
     if not exist serial.txt (
         echo Error: AskForSerial2 no genero serial.txt.
-        exit /b 1
+        set "ABORT_CODE=1"
+        goto ABORT
     )
 )
 
@@ -112,7 +115,8 @@ if !CONTROLS_ATTEMPTS! LSS %MAX_RETRIES% (
     goto RETRY_CONTROLS
 )
 echo [CONTROLS] FAILED - Max retries exceeded
-exit /b 3
+set "ABORT_CODE=3"
+goto ABORT
 
 :TEST_AUDIO
 set /a AUDIO_ATTEMPTS=0
@@ -136,7 +140,8 @@ if !AUDIO_ATTEMPTS! LSS %MAX_RETRIES% (
     goto RETRY_AUDIO
 )
 echo [AUDIO] FAILED - Max retries exceeded
-exit /b 2
+set "ABORT_CODE=2"
+goto ABORT
 
 :POST_AUDIO
 if /i "%RUN_MICROPHONE%"=="1" (
@@ -161,7 +166,8 @@ if !MIC_ATTEMPTS! LSS %MAX_RETRIES% (
     goto RETRY_MICROPHONE
 )
 echo [MICROPHONE] FAILED - Max retries exceeded
-exit /b 4
+set "ABORT_CODE=4"
+goto ABORT
 
 :SETUP_VOLUME
 if /i "%RUN_LEVEL%"=="0" (
@@ -187,7 +193,8 @@ if !LEVELS_ATTEMPTS! LSS %MAX_RETRIES% (
     goto RETRY_LEVELS
 )
 echo [LEVELS] FAILED - Max retries exceeded
-exit /b 5
+set "ABORT_CODE=5"
+goto ABORT
 
 :GENERATE_RESULTS
 for /f %%i in ('powershell -command "[int64](Get-Date).ToUniversalTime().Subtract([datetime]\"1970-01-01\").TotalMilliseconds"') do set timestamp=%%i
@@ -237,6 +244,17 @@ echo Pruebas completadas. Tiempo total: %diff_min% min
 echo.
 popd
 exit /b 0
+
+:ABORT
+echo.
+echo ************************************************************
+echo  PRUEBA DETENIDA. La unidad NO fue registrada.
+echo  Revise el mensaje de arriba y el equipo de prueba,
+echo  y repita la prueba completa de esta unidad.
+echo ************************************************************
+pause
+popd
+exit /b %ABORT_CODE%
 
 :set_audio_volume
 set "MODEL_IS_RS=NO"

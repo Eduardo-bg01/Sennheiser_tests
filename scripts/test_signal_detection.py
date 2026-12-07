@@ -159,6 +159,17 @@ def test_analyze_audio_levels(_):
     res = getFinalResults.analyze_audio_levels(bad)
     assert res["balance"] == "FAIL" and res["clipping"] == "FAIL"
 
+    near_full_scale = [dict(good[0], peak_dbfs=-0.05), good[1]]
+    assert getFinalResults.analyze_audio_levels(near_full_scale)["clipping"] == "FAIL"
+
+    dead = [dict(good[0], dbfs=-120.0, peak_dbfs=-120.0), dict(good[1], dbfs=-120.0, peak_dbfs=-120.0)]
+    res = getFinalResults.analyze_audio_levels(dead)
+    assert res["deteccion_senal"] == "FAIL" and res["balance"] == "PASS"
+    assert "deteccion_senal" not in getFinalResults.analyze_audio_levels(good)
+
+    one_dead = [good[0], dict(good[1], dbfs=-100.0, peak_dbfs=-100.0)]
+    assert getFinalResults.analyze_audio_levels(one_dead)["deteccion_senal"] == "FAIL"
+
 
 def button_report(rows, device="Momentum 4", mac="AA:BB:CC:DD:EE:FF"):
     """Same layout as TestSession.BuildReportText in FunctionalButtonTest."""

@@ -28,6 +28,10 @@ namespace HeadPhoneTest2
         // y guarda calibracion.txt como linea base del dia (CALIBRATION=1).
         public bool calibrationMode;
         private const int CalibrationSeconds = 30;
+
+        // Mismos umbrales que scripts/getFinalResults.py (test_pipeline.py lo verifica).
+        private const double ClipPeakDbfs = -0.1;
+        private const double DeadChannelDbfs = -100;
         private int seconds3;
 
         private System.Windows.Forms.Timer timer;
@@ -292,6 +296,9 @@ namespace HeadPhoneTest2
                 var right = result.measurements.FirstOrDefault(m => m.channel == "Right");
                 if (left == null || right == null)
                     throw new Exception("results.json no contiene mediciones L/R");
+                string dead = DeadChannels(left.dbfs, right.dbfs);
+                if (dead != null)
+                    throw new Exception(NoSignalMessage(dead));
 
                 var payload = new
                 {
@@ -478,6 +485,21 @@ namespace HeadPhoneTest2
 
                 EvaluateResults("results.json");
 
+                // Sin señal en un canal es falla del banco, no del audífono: se descarta
+                // la medición y el operador debe corregir y repetir.
+                string dead = DeadChannels(level_left, level_right);
+                if (dead != null)
+                {
+                    try { File.Delete("results.json"); } catch { }
+                    this.Invoke(() =>
+                    {
+                        MessageBox.Show(this, NoSignalMessage(dead) + "\r\n\r\nLa unidad NO fue evaluada. Corrija y repita la medición.",
+                            "Sin señal del E.A.R.S.", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        Reset();
+                    });
+                    return;
+                }
+
                 this.Invoke(() =>
                 {
                     ApplyVolumeVisibility();
@@ -522,7 +544,7 @@ namespace HeadPhoneTest2
                         levelDetails.ForeColor = TextPrimary;
                     }
 
-                    bool clippingPass = peak <= 0;
+                    bool clippingPass = peak < ClipPeakDbfs;
                     clippingImg.Image = clippingPass ? Properties.Resources.check : Properties.Resources.x;
                     clippingDetails.ForeColor = clippingPass ? TextPrimary : Danger;
                     if (!clippingPass)
@@ -558,6 +580,16 @@ namespace HeadPhoneTest2
 
 
         }
+
+        private static string DeadChannels(double left, double right)
+        {
+            bool l = left <= DeadChannelDbfs, r = right <= DeadChannelDbfs;
+            return l && r ? "IZQUIERDO y DERECHO" : l ? "IZQUIERDO" : r ? "DERECHO" : null;
+        }
+
+        private static string NoSignalMessage(string channels) =>
+            $"No llega señal del E.A.R.S. (canal {channels}).\r\n" +
+            "Revise que el E.A.R.S. esté conectado, encendido y seleccionado como entrada.";
 
         private string RunPythonScript(string wavPath)
         {

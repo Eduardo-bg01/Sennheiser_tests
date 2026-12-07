@@ -225,6 +225,12 @@ def test_station_levels(tmp):
         (results_json(), req, "PASS"),
         (results_json(left=-20, right=-25), req, "FAIL"),             # 5 dB imbalance
         (results_json(left_peak=0.5), req, "FAIL"),                   # peak over 0 dBFS
+        (results_json(right_peak=-0.05), req, "FAIL"),                # within 0.1 dB of full scale
+        (results_json(left_peak=-0.2, right_peak=-0.2), req, "PASS"),
+        (results_json(left=-120, right=-120, left_peak=-120, right_peak=-120), req, "FAIL"),  # E.A.R.S. dead
+        (results_json(left=-120, right=-119, left_peak=-110, right_peak=-110), req, "FAIL"),  # balanced but dead
+        (results_json(right=-100), req, "FAIL"),                      # one channel dead
+        (json.dumps({"measurements": [{"channel": "Left", "dbfs": -20, "peak_dbfs": -3}]}), req, "FAIL"),
         (None, req, "FAIL"),                                          # LevelTest required, no data
         (None, ("--some",), "PASS"),                                  # model without LevelTest
     ]
@@ -233,6 +239,20 @@ def test_station_levels(tmp):
         assert result == expected, (rj, args, data)
         if rj or "--require-levels" in args:
             assert data["volume"] == "N/A"
+
+
+def test_station_from_recording(tmp):
+    """WAV -> db_chart.py -> getFinalResults.py -> XML, as LevelTest and run.bat chain them."""
+    sine = lambda amp: (lambda i, c: amp * math.sin(2 * math.pi * 440 * i / 44100))
+    clipped = lambda i, c: max(-1.0, min(1.0, 3 * math.sin(2 * math.pi * 440 * i / 44100)))
+    for name, fn, expected in [("normal", sine(0.1), "PASS"), ("silent", lambda i, c: 0.0, "FAIL"),
+                               ("clipped", clipped, "FAIL")]:
+        wav, js = tmp / f"{name}.wav", tmp / f"{name}.json"
+        write_wav(wav, 2, 2, fn)
+        subprocess.run([sys.executable, "-I", str(SCRIPTS / "db_chart.py"), "--input", str(wav),
+                        "--json-out", str(js)], check=True, capture_output=True)
+        _, data, result = run_station(tmp, unit(**{"results.json": js.read_text()}), ("--some", "--require-levels"))
+        assert result == expected, (name, data)
 
 
 def test_station_microphone(tmp):
@@ -250,6 +270,35 @@ def test_audiotest_rs_verdict_needs_every_input(_):
     rs_end = src[src.index("SaveConnectionSummary();", src.index("TryAddModesTest())")):]
     assert "bool allPassed = connectionResults.All(r => r.passed);" in rs_end
     assert re.search(r'WriteAllText\("hearingPassResults\.txt", allPassed\.ToString\(\)\)', rs_end)
+
+
+LEVELTEST = REPO / "apps/pruebasAudifonos/LevelTest/HeadPhoneTest2/Form1.cs"
+
+
+def test_leveltest_thresholds_match_python(_):
+    src = LEVELTEST.read_text(encoding="utf-8-sig")
+    clip = float(re.search(r"ClipPeakDbfs = (-?[\d.]+);", src).group(1))
+    dead = float(re.search(r"DeadChannelDbfs = (-?[\d.]+);", src).group(1))
+    assert (clip, dead) == (getFinalResults.CLIPPING_THRESHOLD, getFinalResults.DEAD_CHANNEL_DBFS)
+    assert "peak < ClipPeakDbfs" in src
+
+
+def test_leveltest_discards_measurement_without_signal(_):
+    src = LEVELTEST.read_text(encoding="utf-8-sig")
+    after_eval = src[src.index('EvaluateResults("results.json");'):]
+    guard = after_eval[:after_eval.index("ApplyVolumeVisibility")]
+    assert "DeadChannels(level_left, level_right)" in guard and 'File.Delete("results.json")' in guard
+    calib = src[src.index("private void FinishCalibration()"):src.index('File.WriteAllText("calibracion.txt"')]
+    assert "DeadChannels(left.dbfs, right.dbfs)" in calib
+
+
+def test_audiotest_bench_errors_record_no_verdict(_):
+    src = (REPO / "apps/pruebasAudifonos/AudioTest/AudioTest/Form1.cs").read_text(encoding="utf-8-sig")
+    for marker in ("No se detectaron dispositivos de audio", "Error al iniciar audio/grabacion"):
+        branch = src[src.index(marker):]
+        branch = branch[:branch.index("return;")]
+        assert "benchError = true;" in branch and "hearingPassResults" not in branch, marker
+    assert "!benchError && !File.Exists(\"hearingPassResults.txt\")" in src
 
 
 def converter_cli(work, endpoint, *args):
@@ -320,6 +369,17 @@ def test_run_bat_cleans_every_result_file(_):
     for pattern in ("Prueba_*", "results.json", "MicroTest_*", "hearingPass*", "final_results*", "tiempo*"):
         assert pattern in clean, pattern
     assert re.search(r"del /q serial\*", bat_text())
+
+
+def test_run_bat_every_stop_is_visible(_):
+    text = bat_text().replace("\r\n", "\n")
+    assert text.count("Max retries exceeded\nset \"ABORT_CODE=") == 4
+    abort = text[text.index("\n:ABORT\n"):]
+    assert "pause" in abort and "exit /b %ABORT_CODE%" in abort
+    main = text[:text.index("\n:ABORT\n")]
+    for m in re.finditer(r"exit /b ([1-9])", main):
+        before = main[:m.start()].rstrip().splitlines()[-3:]
+        assert any(l.strip() == "popd" for l in before) and any("pause" in l for l in main[:m.start()].splitlines()[-4:]), m.group(0)
 
 
 def test_run_bat_calibration_leaves_no_results(_):

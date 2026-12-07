@@ -21,7 +21,10 @@ FILE_PATTERN_TIME_END = "tiempo2.txt"
 
 # Audio measurement thresholds
 CHANNEL_BALANCE_THRESHOLD = 2  # dB difference acceptable
-CLIPPING_THRESHOLD = 0  # dB - any level above 0 is clipping
+# PCM can't exceed full scale, so a peak within 0.1 dB of it means the signal was cut off.
+CLIPPING_THRESHOLD = -0.1  # dBFS - peak at or above this is clipping
+# Room noise is around -52 dBFS; at or below this the E.A.R.S. channel carries no signal.
+DEAD_CHANNEL_DBFS = -100
 
 # Test result constants
 RESULT_PASS = "PASS"
@@ -98,7 +101,7 @@ def parse_mic_result(filepath):
     return RESULT_FAIL
 
 def analyze_audio_levels(measurements):
-    """Analyze audio measurements for balance and clipping."""
+    """Analyze audio measurements for balance, clipping and a live signal on both channels."""
     results = {}
     left_dbfs = None
     right_dbfs = None
@@ -124,7 +127,11 @@ def analyze_audio_levels(measurements):
 
     if left_peak is not None and right_peak is not None:
         peak = max(left_peak, right_peak)
-        results["clipping"] = RESULT_PASS if peak <= CLIPPING_THRESHOLD else RESULT_FAIL
+        results["clipping"] = RESULT_PASS if peak < CLIPPING_THRESHOLD else RESULT_FAIL
+
+    # Missing or silent channel: nothing was measured, so it can never pass.
+    if left_dbfs is None or right_dbfs is None or min(left_dbfs, right_dbfs) <= DEAD_CHANNEL_DBFS:
+        results["deteccion_senal"] = RESULT_FAIL
     
     return results
 
@@ -168,13 +175,10 @@ def main():
         results_text = read_text_file(FILE_PATTERN_RESULTS)
         results = json.loads(results_text)
         audio_analysis = analyze_audio_levels(results.get("measurements", []))
-        # deteccion_senal mirrors the operator's AudioTest verdict (visible choice),
-        # not the auto signal detector (which stays as informational warning only).
-        # This avoids false negatives / invisible FAILs for HD/IE families.
-        if final_results.get("distorsion") in (RESULT_PASS, RESULT_FAIL):
+        # deteccion_senal mirrors the operator's AudioTest verdict, not the auto signal
+        # detector (informational only), unless a channel was dead or missing.
+        if audio_analysis.get("deteccion_senal") != RESULT_FAIL:
             audio_analysis["deteccion_senal"] = final_results["distorsion"]
-        else:
-            audio_analysis["deteccion_senal"] = missing
         # LevelTest solo corre para HD/IE (run.bat), que no tienen control de volumen.
         audio_analysis["volume"] = "N/A"
         final_results.update(audio_analysis)

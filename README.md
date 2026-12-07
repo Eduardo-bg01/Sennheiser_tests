@@ -75,6 +75,7 @@ ambient noise" detectable automatically.
   ```
 - **Force a recalibration** any time (bench moved, hardware swapped): delete `calibracion.txt`.
 - If calibration is cancelled or fails, testing continues with fixed thresholds only.
+  A calibration with no signal on a channel (E.A.R.S. unplugged) is refused.
 
 > The baseline is written by LevelTest running with `CALIBRATION=1`; run.bat sets
 > this automatically. Do not launch it manually unless you know why.
@@ -119,6 +120,9 @@ AudioTest writes `hearingPassResults.txt` containing `True` or `False`
 - `False` → `[AUDIO] FAILED por operador`; the pipeline still runs the remaining
   tests, but the verdict survives and the unit fails downstream.
 - File missing (crash/cancelled) → retried up to `MAX_RETRIES`.
+- Bench problem (no audio devices, audio cannot start) → AudioTest writes
+  nothing and says the unit was not evaluated; `run.bat` reopens it. The unit is
+  never failed for a bench problem. Closing or cancelling yourself is a `False`.
 
 `getFinalResults.py` maps the file to `distorsion` and additionally emits
 `audio_fail = FAIL` so the uploaded XML carries a dedicated failing subtest.
@@ -164,6 +168,29 @@ RS models test several inputs in one session; the file is `True` only if
 `FAIL` or `PEND`. `N/A` is neutral by design (model-exempt or disabled tests). Numeric
 fields are informational; their pass/fail logic lives in `getFinalResults.py`.
 A button row missing or unreadable in `Prueba_*.txt` counts as `FAIL`.
+
+Missing data never passes: no `hearingPassResults.txt` or no `Prueba_*.txt` is a
+FAIL, and no `results.json` is a FAIL when LevelTest ran for the model
+(`--require-levels`, set by `run.bat`). Without a serial nothing is uploaded.
+
+### Level rules (`getFinalResults.py`, mirrored on the LevelTest screen)
+
+| Check | FAIL when |
+|---|---|
+| `balance` | Left and right differ by more than 2 dB. |
+| `clipping` | Peak is at or above **-0.1 dBFS** (recorded audio cannot exceed 0 dBFS, so near full scale means it was cut off). |
+| `deteccion_senal` | Operator rejected the audio, or a channel is missing or at/below **-100 dBFS** (no signal at all; room noise is about -52). |
+
+A channel at or below -100 dBFS means the E.A.R.S. is unplugged, off or not
+selected. LevelTest discards that measurement, tells the operator to fix it and
+repeat, and the daily calibration refuses to save. The FAIL in
+`getFinalResults.py` only applies if such data reaches it anyway.
+
+### When run.bat stops
+
+Any stage that keeps failing after `MAX_RETRIES`, a missing app, or no serial
+shows a "PRUEBA DETENIDA" banner and waits for a key. The unit is **not**
+registered; fix the cause and test the unit again.
 
 ### When the upload fails
 

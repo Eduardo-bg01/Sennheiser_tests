@@ -39,6 +39,10 @@ namespace AudioTest
 
         public bool passed;
 
+        // Falla del banco (sin dispositivos, audio no arranca): no hay veredicto que
+        // registrar. run.bat reintenta y, si sigue, se detiene sin culpar a la unidad.
+        private bool benchError;
+
         private readonly bool quickVariant =
             Environment.GetEnvironmentVariable("QUICK_AUDIO") == "1";
 
@@ -103,7 +107,7 @@ namespace AudioTest
             ApplyCohesiveTheme();
             CreateConnectionInfoLabel();
             Resize += (_, _) => ApplyProfessionalLayout();
-            FormClosing += (s, e) => { try { if (!File.Exists("hearingPassResults.txt")) File.WriteAllText("hearingPassResults.txt", "False"); } catch { } };
+            FormClosing += (s, e) => { try { if (!benchError && !File.Exists("hearingPassResults.txt")) File.WriteAllText("hearingPassResults.txt", "False"); } catch { } };
         }
 
         private void CreateConnectionInfoLabel()
@@ -215,8 +219,8 @@ namespace AudioTest
                 if (microphoneInputIndex < 0) microphoneInputIndex = 0;
                 if (WaveOut.DeviceCount == 0 || WaveIn.DeviceCount == 0 || comboHeadphones.Items.Count == 0 || comboMicrophones.Items.Count == 0)
                 {
-                    MessageBox.Show("No se detectaron dispositivos de audio. Verifique que los audifonos/microfono esten conectados.", "AudioTest", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    try { File.WriteAllText("hearingPassResults.txt", "False"); } catch { }
+                    MessageBox.Show("No se detectaron dispositivos de audio. Verifique que los audifonos/microfono esten conectados.\r\n\r\nLa unidad NO fue evaluada; la prueba se abrira de nuevo.", "AudioTest", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    benchError = true;
                     Application.Exit();
                     return;
                 }
@@ -231,8 +235,8 @@ namespace AudioTest
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("Error al iniciar audio/grabacion:\n" + ex.Message, "AudioTest", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    try { File.WriteAllText("hearingPassResults.txt", "False"); } catch { }
+                    MessageBox.Show("Error al iniciar audio/grabacion:\n" + ex.Message + "\r\n\r\nLa unidad NO fue evaluada; la prueba se abrira de nuevo.", "AudioTest", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    benchError = true;
                     try { StopRecording(); } catch { }
                     try { StopAudio(); } catch { }
                     Application.Exit();
