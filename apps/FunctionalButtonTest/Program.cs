@@ -11,14 +11,8 @@ namespace BluetoothHeadphoneTest
         [STAThread]
         static void Main()
         {
-            // Si la maquina tiene un depurador JIT registrado (por ejemplo AeDebug de
-            // un third-party), una excepcion no manejada solo muestra un popup sin texto
-            // util y run.bat reporta "[CONTROLS] FAILED" sin decir por que.
-            // Este log deja la causa escrita junto al run.bat.
-            //
-            // ThrowException mantiene el comportamiento actual: la excepcion sigue
-            // matando el proceso (y run.bat reintentando). NO usar ThreadException,
-            // que se la tragaria y dejaria la app viva en estado roto.
+            // Algunos equipos tienen un depurador JIT que oculta el error; el log deja la causa.
+            // ThrowException (no ThreadException) para que el proceso muera y run.bat reintente.
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
             AppDomain.CurrentDomain.UnhandledException += (s, e) =>
                 WriteCrashLog(e.ExceptionObject as Exception);
@@ -44,7 +38,7 @@ namespace BluetoothHeadphoneTest
                 File.AppendAllText(CRASH_LOG,
                     $"--- {DateTime.Now:yyyy-MM-dd HH:mm:ss} ---\r\n{ex}\r\n\r\n");
             }
-            catch { /* un log fallido no debe tapar el error real */ }
+            catch { }
         }
     }
 }

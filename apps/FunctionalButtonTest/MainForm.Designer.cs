@@ -9,21 +9,17 @@ namespace BluetoothHeadphoneTest
     {
         private System.ComponentModel.IContainer components = null;
 
-        // Header
         private Panel panelHeader;
         private Label labelTitle;
         private Label labelDateTime;
 
-        // Progress
         private Panel panelProgress;
         private Label labelProgress;
         private ProgressBar progressBarMain;
 
-        // Main content
         private Panel panelContent;
         public Panel panelTestArea;
 
-        // Footer
         private Panel panelFooter;
         private Button btnPass;
         private Button btnFail;
@@ -40,11 +36,9 @@ namespace BluetoothHeadphoneTest
             this.components = new System.ComponentModel.Container();
             this.SuspendLayout();
 
-            // ── WINDOW STATE ─────────────────────────────────────
             this.FormBorderStyle = FormBorderStyle.None;
             this.WindowState = FormWindowState.Maximized;
             this.Bounds = Screen.PrimaryScreen.Bounds;
-            // ── FORM ──────────────────────────────────────────────
             this.Text = "PRUEBA DE AUDÍFONOS BLUETOOTH";
             this.BackColor = ColorTranslator.FromHtml("#F4F7FC");
             this.ForeColor = Color.White;
@@ -52,7 +46,6 @@ namespace BluetoothHeadphoneTest
             this.MinimumSize = new Size(1080, 700);
             this.Load += MainForm_Load;
 
-            // ── HEADER ────────────────────────────────────────────
             panelHeader = new Panel
             {
                 Dock = DockStyle.Top,
@@ -93,7 +86,6 @@ namespace BluetoothHeadphoneTest
             var clockTimer = new System.Windows.Forms.Timer(components) { Interval = 1000, Enabled = true };
             clockTimer.Tick += (s, e) => RefreshDateTime();
 
-            // ── PROGRESS ──────────────────────────────────────────
             panelProgress = new Panel
             {
                 Dock = DockStyle.Top,
@@ -131,7 +123,6 @@ namespace BluetoothHeadphoneTest
 
             panelProgress.Controls.AddRange(new Control[] { labelProgress, progressBarMain });
 
-            // ── CONTENT ───────────────────────────────────────────
             panelContent = new Panel
             {
                 Dock = DockStyle.Fill,
@@ -147,7 +138,6 @@ namespace BluetoothHeadphoneTest
 
             panelContent.Controls.Add(panelTestArea);
 
-            // ── FOOTER ────────────────────────────────────────────
             panelFooter = new Panel
             {
                 Dock = DockStyle.Bottom,
@@ -204,7 +194,6 @@ namespace BluetoothHeadphoneTest
 
             panelFooter.Controls.AddRange(new Control[] { btnPass, btnFail, labelStatus });
 
-            // ── ASSEMBLE ──────────────────────────────────────────
             this.Controls.Add(panelContent);
             this.Controls.Add(panelProgress);
             this.Controls.Add(panelHeader);

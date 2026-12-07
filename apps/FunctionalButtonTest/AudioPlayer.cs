@@ -5,17 +5,12 @@ using NAudio.Wave.SampleProviders;
 
 namespace BluetoothHeadphoneTest
 {
-    /// <summary>
-    /// Mini reproductor con 3 "pistas" de tonos generados internamente.
-    /// No requiere archivos de audio externos.
-    /// Expone eventos observables para que los paneles de prueba los detecten.
-    /// </summary>
     public class AudioPlayer : IDisposable
     {
         public enum PlayerState { Stopped, Playing, Paused }
 
         public event Action<PlayerState> StateChanged;
-        public event Action<int> TrackChanged;   // índice de pista 0-2
+        public event Action<int> TrackChanged;
 
         public PlayerState State    { get; private set; } = PlayerState.Stopped;
         public int         Track    { get; private set; } = 0;
@@ -25,7 +20,6 @@ namespace BluetoothHeadphoneTest
         private SignalGenerator  _signal;
         private readonly object  _lock = new object();
 
-        // Frecuencias de las 3 pistas (Do, Mi, Sol)
         private static readonly double[] Freqs = { 261.63, 329.63, 392.00 };
         private static readonly string[] TrackNames = { "Pista 1 — Do (261 Hz)", "Pista 2 — Mi (330 Hz)", "Pista 3 — Sol (392 Hz)" };
 
@@ -42,13 +36,13 @@ namespace BluetoothHeadphoneTest
             {
                 Type      = SignalGeneratorType.Sin,
                 Frequency = Freqs[Track],
-                Gain      = 0f   // empieza en silencio
+                Gain      = 0f
             };
 
             _waveOut = new WaveOutEvent { DesiredLatency = 100 };
             _waveOut.Init(_signal);
             _waveOut.Volume = Volume;
-            _waveOut.Play();   // dispositivo abierto pero sin sonido hasta Play()
+            _waveOut.Play();   // abierto en silencio; Play() solo sube la ganancia
         }
 
         public void Play()
@@ -92,7 +86,7 @@ namespace BluetoothHeadphoneTest
         {
             lock (_lock)
             {
-                Track = (Track + 2) % 3;   // +2 mod 3 = -1 mod 3
+                Track = (Track + 2) % 3;
                 _signal.Frequency = Freqs[Track];
             }
             TrackChanged?.Invoke(Track);

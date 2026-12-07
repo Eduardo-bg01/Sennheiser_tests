@@ -31,7 +31,6 @@ namespace BluetoothHeadphoneTest
 
         private List<BluetoothDeviceInfo> _devices = new();
 
-        // Modelos jack: obtenidos del registry
         private List<string> _jackModels = new();
 
         public DeviceSelectForm()
@@ -47,7 +46,6 @@ namespace BluetoothHeadphoneTest
             Resize += (s, e) => RelayoutControls();
         }
 
-        // ── Carga los modelos jack registrados ─────────────────────────────────
         private void LoadJackModels()
         {
             _jackModels.Clear();
@@ -55,12 +53,6 @@ namespace BluetoothHeadphoneTest
                 _jackModels.Add(p.ModelName);
         }
 
-        /// <summary>
-        /// Texto de la etiqueta sobre el combo: qué pruebas de botones corren
-        /// para el modelo elegido. Sin esto el operador no tiene forma de saber
-        /// si el modelo que tiene en la mano hace algo o no.
-        /// Reusa TestSession.BuildRecords para no duplicar la lista de nombres.
-        /// </summary>
         private string ModelTestHint()
         {
             if (comboJackModel?.SelectedItem is not string modelName)
@@ -71,14 +63,12 @@ namespace BluetoothHeadphoneTest
                 .Select(r => r.Name)
                 .ToList();
 
-            // Texto corto a proposito: el label es AutoSize dentro de un panel de
-            // ancho maximo 600px, asi que una linea larga se corta a la mitad.
+            // Corto a propósito: el label se corta en el panel de 600px.
             return applicable.Count == 0
                 ? $"\"{modelName}\" — sin pruebas de botones"
                 : $"\"{modelName}\" — pruebas de botones: {string.Join(", ", applicable)}";
         }
 
-        // ── Construcción de UI ─────────────────────────────────────────────────
         private void InitUI()
         {
             Text = "Seleccionar Dispositivo";
@@ -86,7 +76,6 @@ namespace BluetoothHeadphoneTest
             ForeColor = TextPrimary;
             Font = new Font("Segoe UI", 10f);
 
-            // ── Header ──────────────────────────────────────────────────────
             var panelHeader = new Panel
             {
                 Dock = DockStyle.Top,
@@ -121,7 +110,6 @@ namespace BluetoothHeadphoneTest
             panelHeader.Resize += (s, e) => lblSub.Size = new Size(panelHeader.Width - 40, 28);
             panelHeader.Controls.AddRange(new Control[] { lblTitle, lblSub });
 
-            // ── Instrucción ──────────────────────────────────────────────────
             lblInstruction = new Label
             {
                 Text = "Dispositivos disponibles en este equipo:",
@@ -132,7 +120,6 @@ namespace BluetoothHeadphoneTest
                 TextAlign = ContentAlignment.MiddleLeft
             };
 
-            // ── Lista de dispositivos ────────────────────────────────────────
             listDevices = new ListBox
             {
                 BackColor = BgCard,
@@ -146,7 +133,6 @@ namespace BluetoothHeadphoneTest
             listDevices.DoubleClick += (s, e) => TryStart();
             listDevices.SelectedIndexChanged += OnDeviceSelectionChanged;
 
-            // ── Panel selección de modelo jack ──────────────────────────────
             panelJackModel = new Panel
             {
                 BackColor = ColorTranslator.FromHtml("#EEF4FF"),
@@ -160,8 +146,6 @@ namespace BluetoothHeadphoneTest
                 e.Graphics.DrawRectangle(pen, 0, 0, panelJackModel.Width - 1, panelJackModel.Height - 1);
             };
 
-            // El combo se crea primero: lblJackModel usa ModelTestHint(), que
-            // lee el modelo ya seleccionado.
             comboJackModel = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
@@ -182,10 +166,7 @@ namespace BluetoothHeadphoneTest
                 Location = new Point(8, 8)
             };
 
-            // El SelectedIndex = 0 inicial dispara SelectedIndexChanged -> UpdateButtons()
-            // -> btnStart, que todavía NO existe durante InitUI (se crea más abajo).
-            // Por eso el handler se engancha DESPUÉS de la selección inicial y el
-            // hint del primer modelo se pinta explícitamente.
+            // El handler se engancha después: UpdateButtons() usa btnStart, que aún no existe.
             if (comboJackModel.Items.Count > 0)
                 comboJackModel.SelectedIndex = 0;
 
@@ -199,7 +180,6 @@ namespace BluetoothHeadphoneTest
 
             panelJackModel.Controls.AddRange(new Control[] { lblJackModel, comboJackModel });
 
-            // ── Status ───────────────────────────────────────────────────────
             lblStatus = new Label
             {
                 Text = "🔄  Buscando dispositivos...",
@@ -209,7 +189,6 @@ namespace BluetoothHeadphoneTest
                 TextAlign = ContentAlignment.MiddleLeft
             };
 
-            // ── Botones ──────────────────────────────────────────────────────
             btnRefresh = new Button
             {
                 Text = "↺  Actualizar",
@@ -237,13 +216,11 @@ namespace BluetoothHeadphoneTest
             btnStart.FlatAppearance.BorderSize = 0;
             btnStart.Click += (s, e) => TryStart();
 
-            // ── Ensamblar ────────────────────────────────────────────────────
             Controls.AddRange(new Control[] {
                 panelHeader, lblInstruction, listDevices,
                 panelJackModel, lblStatus, btnRefresh, btnStart });
         }
 
-        // ── Layout dinámico ────────────────────────────────────────────────────
         private void RelayoutControls()
         {
             int contentW = Math.Min(600, ClientSize.Width - 80);
@@ -254,7 +231,6 @@ namespace BluetoothHeadphoneTest
             lblInstruction.Size = new Size(contentW, 28);
             y += 34;
 
-            // Lista: reservar espacio para panel jack (60) + status (38) + botones (70) + márgenes
             bool jackVisible = panelJackModel.Visible;
             int reserved = 38 + 70 + (jackVisible ? 70 : 10);
             int listH = Math.Max(120, ClientSize.Height - y - reserved);
@@ -263,7 +239,6 @@ namespace BluetoothHeadphoneTest
             listDevices.Size = new Size(contentW, listH);
             y += listH + 8;
 
-            // Panel jack
             if (jackVisible)
             {
                 panelJackModel.Location = new Point(startX, y);
@@ -280,7 +255,6 @@ namespace BluetoothHeadphoneTest
             btnStart.Location = new Point(startX + contentW - 200, y);
         }
 
-        // ── Carga de dispositivos ──────────────────────────────────────────────
         private void LoadDevices()
         {
             lblStatus.Text = "🔄  Actualizando lista...";
@@ -326,14 +300,12 @@ namespace BluetoothHeadphoneTest
             });
         }
 
-        // ── Evento: cambio de selección ────────────────────────────────────────
         private void OnDeviceSelectionChanged(object sender, EventArgs e)
         {
             bool isJack = listDevices.SelectedItem is BluetoothDeviceInfo d && d.IsWired;
 
             panelJackModel.Visible = isJack && _jackModels.Count > 0;
 
-            // Si no hay modelos jack registrados, avisa
             if (isJack && _jackModels.Count == 0)
             {
                 lblStatus.Text = "⚠  Audífono jack detectado pero no hay modelos registrados en DeviceProfileRegistry.";
@@ -344,13 +316,11 @@ namespace BluetoothHeadphoneTest
             UpdateButtons();
         }
 
-        // ── Habilitación del botón Iniciar ─────────────────────────────────────
         private void UpdateButtons()
         {
             bool deviceOk = listDevices.SelectedItem is BluetoothDeviceInfo;
             bool isJack = listDevices.SelectedItem is BluetoothDeviceInfo dv && dv.IsWired;
 
-            // Para jack: también necesita modelo elegido
             bool jackOk = !isJack || (comboJackModel.SelectedItem != null);
             bool ok = deviceOk && jackOk;
 
@@ -360,14 +330,12 @@ namespace BluetoothHeadphoneTest
                 : ColorTranslator.FromHtml("#C8D4E8");
         }
 
-        // ── Iniciar ────────────────────────────────────────────────────────────
         private void TryStart()
         {
             if (listDevices.SelectedItem is not BluetoothDeviceInfo dev) return;
 
             if (dev.IsWired)
             {
-                // Asignar el modelo jack elegido por el operador
                 if (comboJackModel.SelectedItem is string modelName)
                     dev.SelectedJackModel = modelName;
                 else
@@ -383,7 +351,6 @@ namespace BluetoothHeadphoneTest
             Close();
         }
 
-        // ── Renderizado de filas ───────────────────────────────────────────────
         private void ListDevices_DrawItem(object sender, DrawItemEventArgs e)
         {
             if (e.Index < 0) return;
@@ -403,20 +370,17 @@ namespace BluetoothHeadphoneTest
             {
                 bool isWired = dev.IsWired;
 
-                // Ícono de conexión
                 string icon = isWired ? "🔌" : (dev.IsConnected ? "🔵" : "⚪");
                 using var iconFont = new Font("Segoe UI Emoji", 12f);
                 using var iconBrush = new SolidBrush(TextPrimary);
                 e.Graphics.DrawString(icon, iconFont, iconBrush,
                     e.Bounds.Left + 8, e.Bounds.Top + 10);
 
-                // Nombre principal
                 using var nameBrush = new SolidBrush(TextPrimary);
                 e.Graphics.DrawString(dev.Name,
                     new Font("Segoe UI", 11f, FontStyle.Bold), nameBrush,
                     e.Bounds.Left + 40, e.Bounds.Top + 4);
 
-                // Subtítulo
                 string sub;
                 Color subColor;
                 if (isWired)

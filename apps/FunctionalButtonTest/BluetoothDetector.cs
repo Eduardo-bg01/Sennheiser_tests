@@ -9,14 +9,10 @@ namespace BluetoothHeadphoneTest
     public class BluetoothDeviceInfo
     {
         public string Name { get; set; }
-        public string Address { get; set; }  // MAC para BT, "JACK" para auxiliar, "USB" para USB-C
+        public string Address { get; set; }  // MAC, "JACK" o "USB"
         public bool IsConnected { get; set; }
         public DeviceConnectionType ConnectionType { get; set; } = DeviceConnectionType.Bluetooth;
 
-        /// <summary>
-        /// Para audífonos jack/genéricos con múltiples modelos, aquí se guarda
-        /// el modelo elegido por el operador en el paso de selección.
-        /// </summary>
         public string SelectedJackModel { get; set; }
 
         public bool IsWired => ConnectionType == DeviceConnectionType.WiredJack;
@@ -32,7 +28,6 @@ namespace BluetoothHeadphoneTest
 
     public static class BluetoothDetector
     {
-        // ── Win32 structs ──────────────────────────────────────────────────────
         [StructLayout(LayoutKind.Sequential)]
         private struct BLUETOOTH_FIND_RADIO_PARAMS { public uint dwSize; }
 
@@ -83,7 +78,6 @@ namespace BluetoothHeadphoneTest
                           wHour, wMinute, wSecond, wMilliseconds;
         }
 
-        // ── P/Invoke ───────────────────────────────────────────────────────────
         [DllImport("BluetoothApis.dll", SetLastError = true)]
         private static extern IntPtr BluetoothFindFirstRadio(
             ref BLUETOOTH_FIND_RADIO_PARAMS p, out IntPtr phRadio);
@@ -109,7 +103,6 @@ namespace BluetoothHeadphoneTest
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool CloseHandle(IntPtr hObject);
 
-        // ── Nombres Realtek jack 3.5 mm ────────────────────────────────────────
         private static readonly string[] WiredJackNames = new[]
         {
             "Headphone (Realtek(R) Audio)",
@@ -122,18 +115,15 @@ namespace BluetoothHeadphoneTest
 
         };
 
-        // ── Palabras de bocina/parlante — se ignoran si NO están registrados ───
         private static readonly string[] SpeakerKeywords = new[]
         {
             "Speaker", "Altavoz", "Bocina"
         };
 
-        // ── Public API ─────────────────────────────────────────────────────────
         public static List<BluetoothDeviceInfo> GetPairedDevices()
         {
             var list = new List<BluetoothDeviceInfo>();
 
-            // 1) Dispositivos Bluetooth
             try
             {
                 var radioParams = new BLUETOOTH_FIND_RADIO_PARAMS
@@ -152,21 +142,11 @@ namespace BluetoothHeadphoneTest
             }
             catch { }
 
-            // 2) Dispositivos de audio cableados (Jack 3.5mm, USB-C, genéricos)
             list.AddRange(DetectWiredAudioDevices());
 
             return list;
         }
 
-        /// <summary>
-        /// Detecta dispositivos de audio cableados con esta prioridad:
-        ///
-        ///   1. Nombre registrado en _btProfiles  → aparece directo (USB-C, etc.)
-        ///   2. Nombre Realtek jack                → aparece con combo de modelo
-        ///   3. Nombre genérico (Speakers/Headphones, Headphones) → combo de modelo
-        ///   4. Contiene palabra de bocina Y no está registrado → ignorado
-        ///   5. Cualquier otro no registrado        → ignorado
-        /// </summary>
         private static List<BluetoothDeviceInfo> DetectWiredAudioDevices()
         {
             var result = new List<BluetoothDeviceInfo>();
@@ -181,9 +161,7 @@ namespace BluetoothHeadphoneTest
                 {
                     string name = dev.FriendlyName ?? "";
 
-                    // ── PRIORIDAD 1: registrado explícitamente en _btProfiles ──
-                    // Aplica a USB-C/USB-A o cualquier nombre que Windows reconozca.
-                    // Se muestra directo SIN combo, aunque el nombre diga "Speaker".
+                    // Un modelo registrado se acepta aunque el nombre diga "Speaker".
                     var btProfile = DeviceProfileRegistry.GetProfileIfRegistered(name);
                     if (btProfile != null)
                     {
@@ -197,7 +175,6 @@ namespace BluetoothHeadphoneTest
                         continue;
                     }
 
-                    // ── PRIORIDAD 2: Jack Realtek → combo de modelo ────────────
                     bool isRealtek = false;
                     foreach (var wn in WiredJackNames)
                         if (name.IndexOf(wn, StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -217,9 +194,6 @@ namespace BluetoothHeadphoneTest
                         continue;
                     }
 
-                    // ── PRIORIDAD 3: nombre genérico → combo de modelo ─────────
-                    // Cubre "Speakers/Headphones", "Headphones", etc. en equipos
-                    // donde Windows no identifica el fabricante.
                     if (DeviceProfileRegistry.IsGenericAudioName(name))
                     {
                         result.Add(new BluetoothDeviceInfo
@@ -233,14 +207,12 @@ namespace BluetoothHeadphoneTest
                         continue;
                     }
 
-                    // ── PRIORIDAD 4: contiene palabra de bocina → ignorar ──────
                     bool isSpeaker = false;
                     foreach (var kw in SpeakerKeywords)
                         if (name.IndexOf(kw, StringComparison.OrdinalIgnoreCase) >= 0)
                         { isSpeaker = true; break; }
                     if (isSpeaker) continue;
 
-                    // ── PRIORIDAD 5: no reconocido → ignorar ───────────────────
                 }
             }
             catch { }

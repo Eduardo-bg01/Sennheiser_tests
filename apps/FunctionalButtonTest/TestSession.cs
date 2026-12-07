@@ -20,15 +20,11 @@ namespace BluetoothHeadphoneTest
     {
         public int CurrentTestIndex { get; set; } = 0;
 
-        /// <summary>
-        /// Todos los records en orden fijo (6 pruebas siempre).
-        /// Las que no aplican al modelo tienen Result = NotApplicable.
-        /// </summary>
+        // Siempre 6 records en orden fijo; los que no aplican quedan NotApplicable.
         public List<TestRecord> Records { get; private set; }
 
         public DateTime StartTime { get; private set; }
 
-        /// <summary>Perfil activo del dispositivo seleccionado.</summary>
         public DeviceProfile Profile { get; private set; }
 
         public TestSession()
@@ -38,22 +34,12 @@ namespace BluetoothHeadphoneTest
             Records = BuildRecords(Profile);
         }
 
-        /// <summary>
-        /// Aplica el perfil del modelo y reconstruye los Records.
-        /// Las pruebas que no aplican quedan como NotApplicable.
-        /// Llamado desde TestStepManager.Initialize().
-        /// </summary>
         public void ApplyProfile(DeviceProfile profile)
         {
             Profile = profile ?? new DeviceProfile("(genérico)");
             Records = BuildRecords(Profile);
         }
 
-        /// <summary>
-        /// Siempre crea los 6 Records en el mismo orden.
-        /// Los que no aplican al perfil se marcan como NotApplicable.
-        /// Visible para la UI, que muestra el set de pruebas del modelo elegido.
-        /// </summary>
         internal static List<TestRecord> BuildRecords(DeviceProfile p)
         {
             return new List<TestRecord>
@@ -100,10 +86,6 @@ namespace BluetoothHeadphoneTest
 
         public BluetoothDeviceInfo SelectedDevice { get; set; }
 
-        /// <summary>
-        /// Solo considera aprobado si todas las pruebas APLICABLES son Pass.
-        /// Las NotApplicable no cuentan.
-        /// </summary>
         public bool AllPassed
         {
             get
@@ -164,12 +146,7 @@ namespace BluetoothHeadphoneTest
             return sb.ToString();
         }
 
-        /// <summary>
-        /// Escribe el reporte Prueba_*.txt en la carpeta de la app y en la actual.
-        /// Única fuente de escritura del reporte: la usan el resumen y el cierre
-        /// de la app. Nunca lanza: un fallo al guardar no debe interrumpir la
-        /// prueba ni impedir que run.bat continúe.
-        /// </summary>
+        // Nunca lanza: un fallo al guardar no debe frenar a run.bat.
         public void SaveReport()
         {
             try
@@ -188,7 +165,7 @@ namespace BluetoothHeadphoneTest
                 if (!string.Equals(baseDir, currentDir, StringComparison.OrdinalIgnoreCase))
                     File.Copy(basePath, Path.Combine(currentDir, fileName), true);
             }
-            catch { /* Si falla el guardado, continuar sin interrumpir */ }
+            catch { }
         }
     }
 }

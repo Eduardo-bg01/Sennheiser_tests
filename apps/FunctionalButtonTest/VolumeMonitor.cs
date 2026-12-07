@@ -3,9 +3,6 @@ using NAudio.CoreAudioApi;
 
 namespace BluetoothHeadphoneTest
 {
-    /// <summary>
-    /// Monitors the system default audio endpoint volume in real time.
-    /// </summary>
     public class VolumeMonitor : IDisposable
     {
         public event Action<float> VolumeChanged;
@@ -28,7 +25,7 @@ namespace BluetoothHeadphoneTest
                     VolumeChanged?.Invoke(v.MasterVolume * 100f));
                 _vol.OnVolumeNotification += _callback.OnNotify;
             }
-            catch { /* No audio device available */ }
+            catch { }
         }
 
         public void Dispose()

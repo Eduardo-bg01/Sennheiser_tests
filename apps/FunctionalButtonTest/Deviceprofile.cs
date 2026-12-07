@@ -2,10 +2,6 @@
 
 namespace BluetoothHeadphoneTest
 {
-    /// <summary>
-    /// Define qué pruebas aplican a un modelo específico.
-    /// Agrega una entrada en DeviceProfileRegistry por cada modelo nuevo.
-    /// </summary>
     public class DeviceProfile
     {
         public string ModelName { get; }

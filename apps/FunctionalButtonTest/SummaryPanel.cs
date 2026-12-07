@@ -30,10 +30,8 @@ namespace BluetoothHeadphoneTest
             foreach (var r in session.Records) if (r.Result == TestResult.Pass) passCount++;
             var duration = DateTime.Now - session.StartTime;
 
-            // Guardar reporte automáticamente en el escritorio
             session.SaveReport();
 
-            // ── Scrollable card ──────────────────────────────────────────────
             var scroll = new Panel
             {
                 Dock = DockStyle.Fill,
@@ -73,7 +71,6 @@ namespace BluetoothHeadphoneTest
             int w = card.Width;
             int y = 16;
 
-            // ── Dispositivo y MAC ────────────────────────────────────────────
             var lblDev = new Label
             {
                 Text = $"Dispositivo: {session.SelectedDevice?.Name ?? "—"}",
@@ -100,7 +97,6 @@ namespace BluetoothHeadphoneTest
             card.Controls.Add(lblMac);
             y += 32;
 
-            // ── Separator ────────────────────────────────────────────────────
             var sep = new Panel
             {
                 BackColor = BorderColor,
@@ -111,7 +107,6 @@ namespace BluetoothHeadphoneTest
             card.Controls.Add(sep);
             y += 12;
 
-            // ── Column headers ───────────────────────────────────────────────
             var hdrPanel = new Panel
             {
                 BackColor = ColorTranslator.FromHtml("#E8EEF8"),
@@ -125,7 +120,6 @@ namespace BluetoothHeadphoneTest
             card.Controls.Add(hdrPanel);
             y += 34;
 
-            // ── Result rows ──────────────────────────────────────────────────
             int i = 0;
             foreach (var rec in session.Records)
             {
@@ -141,7 +135,6 @@ namespace BluetoothHeadphoneTest
                     Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
                 };
 
-                // Barra de color lateral
                 Color accentColor = ok ? AccentGreen : (na ? BorderColor : (fail ? AccentRed : TextMuted));
                 var accent = new Panel
                 {
@@ -151,19 +144,16 @@ namespace BluetoothHeadphoneTest
                 };
                 row.Controls.Add(accent);
 
-                // Nombre de la prueba (atenuado si N/A)
                 AddRowLabel(row, rec.Name, 14, w - 300,
                     new Font("Segoe UI", 10.5f, na ? FontStyle.Italic : FontStyle.Regular),
                     na ? TextMuted : TextPrimary);
 
-                // Resultado
                 string resText = ok ? "✔  PASS" : (na ? "—  N/A" : (fail ? "✘  FAIL" : "·  Pend."));
                 Color resColor = ok ? AccentGreen : (na ? TextMuted : (fail ? AccentRed : TextMuted));
                 AddRowLabel(row, resText, w - 280, 120,
                     new Font("Segoe UI", 10f, FontStyle.Bold), resColor,
                     ContentAlignment.MiddleCenter);
 
-                // Hora
                 string timeText = na ? "—" : (rec.Timestamp.HasValue
                     ? rec.Timestamp.Value.ToString("HH:mm:ss") : "--:--:--");
                 AddRowLabel(row, timeText, w - 160, 140,
@@ -177,7 +167,6 @@ namespace BluetoothHeadphoneTest
 
             y += 16;
 
-            // ── Buttons ──────────────────────────────────────────────────────
             var btnNew = MakeButton("↺  NUEVA PRUEBA", ColorTranslator.FromHtml("#0099BB"), 20, y, 190, 44);
             var btnClose = MakeButton("SIGUIENTE PRUEBA", ColorTranslator.FromHtml("#CC2222"), 224, y, 160, 44);
             btnNew.Click += (s, e) =>

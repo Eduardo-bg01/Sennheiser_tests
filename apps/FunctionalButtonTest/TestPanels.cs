@@ -8,9 +8,6 @@ using NAudio.CoreAudioApi;
 
 namespace BluetoothHeadphoneTest
 {
-    // ═══════════════════════════════════════════════════════════════════════════
-    //  BASE PANEL
-    // ═══════════════════════════════════════════════════════════════════════════
     public abstract class TestPanel : Panel
     {
         protected static readonly Color BgDark = AppColors.BgDark;
@@ -49,7 +46,6 @@ namespace BluetoothHeadphoneTest
                 e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
             };
 
-            // ── Etiqueta de número de prueba (esquina superior izquierda) ───
             labelTestNumber = new Label
             {
                 Text = number > 1
@@ -65,7 +61,6 @@ namespace BluetoothHeadphoneTest
                 Anchor = AnchorStyles.Top | AnchorStyles.Left
             };
 
-            // ── Nombre del dispositivo (esquina superior derecha) ────────────
             var labelDevice = new Label
             {
                 Text = string.IsNullOrWhiteSpace(DeviceAssets.DeviceName)
@@ -84,7 +79,6 @@ namespace BluetoothHeadphoneTest
             card.Resize += (s, e) =>
                 labelDevice.Location = new Point(Math.Max(180, card.Width - 280), 14);
 
-            // ── Ícono ────────────────────────────────────────────────────────
             labelIcon = new Label
             {
                 Text = icon,
@@ -97,7 +91,6 @@ namespace BluetoothHeadphoneTest
                 Anchor = AnchorStyles.Top | AnchorStyles.Left
             };
 
-            // ── Nombre de la prueba ──────────────────────────────────────────
             labelTestName = new Label
             {
                 Text = name,
@@ -112,7 +105,6 @@ namespace BluetoothHeadphoneTest
             card.Resize += (s, e) =>
                 labelTestName.Size = new Size(Math.Max(200, card.Width - 380), 46);
 
-            // ── Barra de estado (Dock=Bottom) ────────────────────────────────
             statusBar = new Panel
             { BackColor = ColorTranslator.FromHtml("#EAF0FA"), Height = 48, Dock = DockStyle.Bottom };
             labelStatusIndicator = new Label
@@ -126,12 +118,11 @@ namespace BluetoothHeadphoneTest
             };
             statusBar.Controls.Add(labelStatusIndicator);
 
-            // ── Panel de pasos (columna izquierda ~55% del card) ─────────────
             stepsPanel = new Panel
             {
                 BackColor = ColorTranslator.FromHtml("#EAF0FA"),
                 Location = new Point(16, 128),
-                Size = new Size(400, 200),          // tamaño inicial; se ajusta en Resize
+                Size = new Size(400, 200),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
             };
 
@@ -269,13 +260,8 @@ namespace BluetoothHeadphoneTest
             return lbl;
         }
 
-        /// <summary>
-        /// GIF animado en la columna derecha del card (~45% del ancho).
-        /// Se reposiciona y redimensiona automáticamente con el card.
-        /// </summary>
         protected PictureBox MakeAnimatedGif(string gifFileName)
         {
-            // Posición y tamaño inicial; se ajusta en card.Resize
             int gifX = (int)(card.Width * 0.56) + 8;
             int gifW = Math.Max(80, card.Width - gifX - 16);
             int gifH = Math.Max(80, card.Height - 220);
@@ -297,9 +283,8 @@ namespace BluetoothHeadphoneTest
                 {
                     pic.Image = img;
 
-                    // El callback del ImageAnimator llega desde un hilo secundario.
-                    // UpdateFrames y el Invalidate DEBEN ejecutarse en el hilo UI
-                    // para evitar "Object is currently in use elsewhere".
+                    // El callback llega en otro hilo; UpdateFrames debe ir al hilo UI
+                    // o GDI+ lanza "Object is currently in use elsewhere".
                     ImageAnimator.Animate(img, (s, e) =>
                     {
                         if (pic.IsDisposed) return;
@@ -318,7 +303,7 @@ namespace BluetoothHeadphoneTest
                                 pic.Invalidate();
                             }
                         }
-                        catch { /* control destruido justo en este momento */ }
+                        catch { }
                     });
 
                     pic.Disposed += (s, e) =>
@@ -359,9 +344,6 @@ namespace BluetoothHeadphoneTest
         }
     }
 
-    // ═══════════════════════════════════════════════════════════════════════════
-    //  MINI PLAYER WIDGET
-    // ═══════════════════════════════════════════════════════════════════════════
     public class MiniPlayerWidget : Panel
     {
         public AudioPlayer Audio { get; private set; }
@@ -536,9 +518,6 @@ namespace BluetoothHeadphoneTest
         }
     }
 
-    // ═══════════════════════════════════════════════════════════════════════════
-    //  PREPARACIÓN — COLOCARSE LOS AUDÍFONOS
-    // ═══════════════════════════════════════════════════════════════════════════
     public class HeadphonesOnPanel : TestPanel
     {
         public HeadphonesOnPanel() : base(2, "Coloque los audífonos", "🎧")
@@ -548,7 +527,6 @@ namespace BluetoothHeadphoneTest
             labelTestNumber.ForeColor = AccentYellow;
             stepsPanel.Visible = false;
 
-            // ── Texto principal ──────────────────────────────────────
             var lblMain = new Label
             {
                 Text = "Coloque los audífonos\nen las orejas",
@@ -560,7 +538,6 @@ namespace BluetoothHeadphoneTest
                 Anchor = AnchorStyles.None
             };
 
-            // ── Botón Continuar ──────────────────────────────────────
             var btnReady = new Button
             {
                 Text = "🎧  Listo — Continuar",
@@ -575,7 +552,6 @@ namespace BluetoothHeadphoneTest
             btnReady.FlatAppearance.BorderSize = 0;
             btnReady.Click += (s, e) => FireTestCompleted(true);
 
-            // ── Imagen del dispositivo ───────────────────────────────
             var picBox = new PictureBox
             {
                 Size = new Size(500, 340),
@@ -606,14 +582,12 @@ namespace BluetoothHeadphoneTest
 
             card.Controls.AddRange(new Control[] { lblMain, btnReady, picBox });
 
-            // ── Posicionamiento relativo — se recalcula en cada Resize ───
             Action relayout = () =>
             {
                 int w = card.Width;
                 int h = card.Height;
-                int cy = 128;                        // inicio del área de contenido
+                int cy = 128;
 
-                // Columna izquierda (~45% del ancho)
                 int leftW = (int)(w * 0.44);
                 int textH = 180;
                 int textY = cy + (h - cy - 48 - 52 - textH) / 2;
@@ -625,7 +599,6 @@ namespace BluetoothHeadphoneTest
                 btnReady.Location = new Point(24, textY + textH + 16);
                 btnReady.Size = new Size(Math.Min(260, leftW - 32), 52);
 
-                // Columna derecha — imagen
                 int imgX = leftW + 16;
                 int imgW = Math.Max(80, w - imgX - 16);
                 int imgH = Math.Max(80, h - cy - 48 - 16);   // 48 = statusBar
@@ -634,7 +607,6 @@ namespace BluetoothHeadphoneTest
             };
 
             card.Resize += (s, e) => relayout();
-            // Ejecutar al primer layout
             this.HandleCreated += (s, e) => relayout();
             relayout();
 
@@ -642,9 +614,6 @@ namespace BluetoothHeadphoneTest
         }
     }
 
-    // ═══════════════════════════════════════════════════════════════════════════
-    //  1. BLUETOOTH CONNECTION
-    // ═══════════════════════════════════════════════════════════════════════════
     public class BluetoothConnectionPanel : TestPanel
     {
         private System.Windows.Forms.Timer _pollTimer;
@@ -722,9 +691,6 @@ namespace BluetoothHeadphoneTest
         }
     }
 
-    // ═══════════════════════════════════════════════════════════════════════════
-    //  2. PLAY / PAUSE
-    // ═══════════════════════════════════════════════════════════════════════════
     public class PlayPausePanel : TestPanel
     {
         private System.Windows.Forms.Timer _timeout;
@@ -784,9 +750,6 @@ namespace BluetoothHeadphoneTest
         }
     }
 
-    // ═══════════════════════════════════════════════════════════════════════════
-    //  3/4. TRACK PANEL (Previous / Next — parametrized)
-    // ═══════════════════════════════════════════════════════════════════════════
     public class TrackPanel : TestPanel
     {
         private System.Windows.Forms.Timer _timeout;
@@ -797,7 +760,6 @@ namespace BluetoothHeadphoneTest
                           Keys targetKey, string commandName)
             : base(number, name, icon, withPlayer: true)
         {
-
             _targetKey = targetKey;
 
             MakeStep(1, "El reproductor está activo.", 14);
@@ -825,7 +787,6 @@ namespace BluetoothHeadphoneTest
             if (_done) return;
             if (InvokeRequired) { Invoke(new Action(() => OnMediaKey(key))); return; }
 
-            
             if (key != _targetKey) return;
 
             _done = true;
@@ -842,9 +803,6 @@ namespace BluetoothHeadphoneTest
         }
     }
 
-    // ═══════════════════════════════════════════════════════════════════════════
-    //  5/6. VOLUME PANEL (Up / Down — parametrized)
-    // ═══════════════════════════════════════════════════════════════════════════
     public class VolumePanel : TestPanel
     {
         private VolumeMonitor _monitor;

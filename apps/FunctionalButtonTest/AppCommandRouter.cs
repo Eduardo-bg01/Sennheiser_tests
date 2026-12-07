@@ -4,16 +4,10 @@ using System.Windows.Forms;
 
 namespace BluetoothHeadphoneTest
 {
-    /// <summary>
-    /// Router central de señales multimedia.
-    /// Captura comandos por 3 canales y los reenvía al AudioPlayer activo
-    /// Y dispara el evento OnMediaKey para que los paneles los observen.
-    /// </summary>
     internal static class AppCommandRouter
     {
         public static event Action<Keys> OnMediaKey;
 
-        // AudioPlayer activo — se asigna desde MiniPlayerWidget
         public static AudioPlayer ActivePlayer { get; set; }
 
         private const int WM_HOTKEY    = 0x0312;
@@ -48,9 +42,7 @@ namespace BluetoothHeadphoneTest
 
         public static void Fire(Keys key)
         {
-            // 1. Control the audio player
             DispatchToPlayer(key);
-            // 2. Notify subscribers (panels)
             OnMediaKey?.Invoke(key);
         }
 
@@ -70,7 +62,6 @@ namespace BluetoothHeadphoneTest
 
         public static bool ProcessMessage(ref Message m)
         {
-            // WM_HOTKEY
             if (m.Msg == WM_HOTKEY)
             {
                 int vk = m.WParam.ToInt32();
@@ -86,7 +77,7 @@ namespace BluetoothHeadphoneTest
                 if (key != Keys.None) { Fire(key); return true; }
             }
 
-            // WM_APPCOMMAND (AVRCP directo)
+            // AVRCP de audífonos BT
             if (m.Msg == WM_APPCOMMAND)
             {
                 int cmd = (int)(m.LParam.ToInt64() >> 16) & 0xFFF;
@@ -102,7 +93,6 @@ namespace BluetoothHeadphoneTest
                 if (key != Keys.None) { Fire(key); return true; }
             }
 
-            // WM_KEYDOWN
             if (m.Msg == WM_KEYDOWN)
             {
                 Keys key = (Keys)m.WParam.ToInt32();

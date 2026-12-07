@@ -7,14 +7,7 @@ namespace BluetoothHeadphoneTest
 {
     public class TestStepManager
     {
-        // TotalTests ahora es una propiedad dinámica de instancia, no una constante.
-        // Se actualiza en Initialize() según el perfil del dispositivo.
-        public int TotalTests { get; private set; } = 7; // valor inicial conservador
-
-        /// <summary>
-        /// Acceso estático al TotalTests de la instancia activa.
-        /// Usado por TestPanel para mostrar "PRUEBA X / Y" sin depender de una constante.
-        /// </summary>
+        public int TotalTests { get; private set; } = 7;
         public static int ActiveTotalTests { get; private set; } = 7;
 
         private readonly MainForm form;
@@ -26,42 +19,30 @@ namespace BluetoothHeadphoneTest
             this.form = form;
         }
 
-        /// <summary>
-        /// Prepara la secuencia de pruebas. Devuelve false si el modelo no tiene
-        /// ninguna prueba aplicable: en ese caso ya escribió el reporte y cerró
-        /// la ventana, y el llamador no debe tocar más controles.
-        /// </summary>
+        // Devuelve false si ya cerró la ventana (modelo sin pruebas aplicables).
         public bool Initialize()
         {
             form.Session.Reset();
 
-            // Sincronizar DeviceAssets con el dispositivo seleccionado
             DeviceAssets.DeviceName = form.Session.SelectedDevice?.Name ?? string.Empty;
 
-            // Obtener perfil según tipo de conexión
             DeviceProfile profile;
             var device = form.Session.SelectedDevice;
 
             if (device != null && device.IsWired)
             {
-                // Jack 3.5 mm: el operador eligió el modelo en DeviceSelectForm
                 profile = DeviceProfileRegistry.GetJackProfile(device.SelectedJackModel);
-                // Mostrar el nombre comercial del modelo en los paneles
                 DeviceAssets.DeviceName = device.SelectedJackModel ?? DeviceAssets.DeviceName;
             }
             else
             {
-                // Bluetooth: usar el nombre detectado automáticamente
                 profile = DeviceProfileRegistry.GetProfile(DeviceAssets.DeviceName);
             }
 
             form.Session.ApplyProfile(profile);
 
-            // Un modelo sin pruebas aplicables (jack sin botones: HD, IE, RS...)
-            // no tiene nada que mostrar. Se registra el reporte y se cierra para
-            // que run.bat siga con AudioTest, en vez de mostrar una pantalla
-            // inteira de N/A. El reporte se escribe aquí porque en este camino
-            // nunca se construye el SummaryPanel.
+            // Jack sin botones: guardar reporte y cerrar para que run.bat siga.
+            // Aquí no se llega al SummaryPanel, que es quien normalmente lo guarda.
             if (!form.Session.Records.Any(r => r.IsApplicable))
             {
                 form.Session.SaveReport();
@@ -69,27 +50,21 @@ namespace BluetoothHeadphoneTest
                 return false;
             }
 
-            // Construir lista de pasos dinámicamente según el perfil
             _steps = BuildSteps(profile);
             TotalTests = _steps.Count;
-            ActiveTotalTests = TotalTests; // sincronizar acceso estático para los paneles
+            ActiveTotalTests = TotalTests;
 
-            // Re-registrar hotkeys
             AppCommandRouter.Unregister();
             AppCommandRouter.Register(form.Handle);
             ShowTest(0);
             return true;
         }
 
-        /// <summary>
-        /// Construye la secuencia de paneles según las capacidades del perfil.
-        /// El paso de preparación (HeadphonesOnPanel) siempre es el primero.
-        /// </summary>
         private static List<Func<TestPanel>> BuildSteps(DeviceProfile profile)
         {
             var steps = new List<Func<TestPanel>>();
 
-            steps.Add(() => new HeadphonesOnPanel());          // índice 0: siempre
+            steps.Add(() => new HeadphonesOnPanel());
 
             if (profile.HasBluetooth)
                 steps.Add(() => new BluetoothConnectionPanel());
@@ -130,7 +105,6 @@ namespace BluetoothHeadphoneTest
 
             var panel = _steps[index]();
 
-            // Wire auto-detection result
             panel.TestCompleted += (passed) => OnTestAutoCompleted(index, passed);
 
             currentPanel = panel;
@@ -140,7 +114,6 @@ namespace BluetoothHeadphoneTest
             form.BtnPass.Visible = false;
             form.BtnFail.Visible = false;
 
-            // Índice 0 = preparación (HeadphonesOnPanel), no tiene Record en la sesión
             if (index == 0)
                 form.LabelStatus.Text = "Preparación — coloque los audífonos";
             else
@@ -151,7 +124,6 @@ namespace BluetoothHeadphoneTest
         {
             if (idx != form.Session.CurrentTestIndex) return;
 
-            // Índice 0 = preparación, no guarda resultado
             if (idx != 0)
             {
                 var rec = form.Session.Records[RecordIndex(idx)];
@@ -170,20 +142,9 @@ namespace BluetoothHeadphoneTest
             timer.Start();
         }
 
-        /// <summary>
-        /// Convierte el índice de paso al índice del Record correspondiente
-        /// dentro de los 6 Records fijos de la sesión.
-        /// El paso 0 es preparación (sin record). Los pasos 1..N son las pruebas
-        /// aplicables en orden; hay que saltar los NotApplicable para encontrar
-        /// cuál Record le toca a ese paso.
-        ///   Ej: perfil sin BT → Records[0]=NotApplicable, Records[1]=PlayPausa
-        ///       paso 1 → Records[1] (primer aplicable)
-        ///       paso 2 → Records[2] (segundo aplicable), etc.
-        /// </summary>
+        // Paso N (N >= 1) corresponde al N-ésimo Record aplicable; el paso 0 es preparación.
         private int RecordIndex(int stepIndex)
         {
-            // stepIndex 0 = preparación, no tiene record → no llamar con 0
-            int applicableTarget = stepIndex; // queremos el Nth aplicable (1-based)
             int found = 0;
             var records = form.Session.Records;
             for (int i = 0; i < records.Count; i++)
@@ -191,11 +152,11 @@ namespace BluetoothHeadphoneTest
                 if (records[i].IsApplicable)
                 {
                     found++;
-                    if (found == applicableTarget)
+                    if (found == stepIndex)
                         return i;
                 }
             }
-            return stepIndex - 1; // fallback seguro
+            return stepIndex - 1;
         }
 
         private void ShowSummary()

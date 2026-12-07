@@ -6,8 +6,6 @@ from datetime import datetime, timezone
 import os
 from pathlib import Path
 
-# Load site config from config.json (next to this script, or cwd).
-# Fields can still be overridden via env vars (AZURE_`API_ENDPOINT, USERNAME).
 def load_config():
     cfg = {}
     for base in (Path(__file__).resolve().parent, Path.cwd()):
@@ -94,8 +92,6 @@ def build_xml(data):
     ET.SubElement(rec,'EndTime').text = end_time
     ET.SubElement(rec,'MachineName').text = DEFAULTS['MachineName']
 
-    # PEND = el operador nunca completo esa prueba (cierre forzado, crash, power loss).
-    # No es PASS: una prueba incompleta no puede subirse como aprobada.
     overall = 'PASS'
     for k,v in data.items():
         if k!='serial' and isinstance(v,str) and v.upper() in ('FAIL','PEND'):
