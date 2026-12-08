@@ -105,12 +105,12 @@ and to `MODEL_ROUTING` in `scripts/test_pipeline.py`; the tests fail until both 
 
 Customer requirement ("Tooling Calibration"): at the start of every shift,
 before any unit is tested, the station is checked with the Golden Unit (a
-known-good HDB 630) and the E.A.R.S. Production is blocked until it passes.
+known-good unit: an HDB 630 over Bluetooth or an HD 660S2 by cable) and the E.A.R.S. Production is blocked until it passes.
 
 | Check | What | Limit |
 |---|---|---|
-| CHECK 1 | Background noise, 10 s, nothing on the E.A.R.S. | L and R < 40 dB SPL |
-| CHECK 2 | Golden Unit over Bluetooth, 1 kHz tone on the left side | 79–83 dB SPL |
+| CHECK 1 | Background noise, 10 s, nothing on the E.A.R.S. | L and R < 40 dBA |
+| CHECK 2 | Golden Unit (Bluetooth or cable), 1 kHz tone on the left side | 79–83 dB SPL |
 | CHECK 3 | Same, right side | 79–83 dB SPL |
 | CHECK 4 | Balance | \|L − R\| ≤ 2 dB |
 
@@ -140,7 +140,17 @@ known-good HDB 630) and the E.A.R.S. Production is blocked until it passes.
 
 ### How dB SPL is computed
 
-`dB SPL = dBFS + spl_offset_db − RAW(1 kHz)` per channel, unweighted (dB Z).
+`dB SPL = dBFS + spl_offset_db − RAW(1 kHz)` per channel.
+
+- **CHECK 1** is A-weighted (dBA). Unweighted, building rumble below 100 Hz
+  dominates. The first station run read 89 dB with nothing on the E.A.R.S., and
+  no room passes 40 dB that way. **Confirm dBA with the customer.**
+- **CHECK 2/3** measure only the 1 kHz component (0.1 s Hann blocks), so
+  rumble and noise don't add to the tone. If the 1 kHz band is not at least
+  20 dB above the same band in CHECK 1, the attempt fails with "no se detecto el
+  tono", meaning the Golden Unit played nothing, played on another output, or is muted.
+- Every attempt also prints the unweighted and 1 kHz levels of each recording
+  (dBFS) for troubleshooting.
 
 - `RAW(1 kHz)` comes from the miniDSP calibration files of that exact E.A.R.S.
   (`scripts/ears/<serial>/L_RAW_<serial>.txt`, `R_RAW_...`). They are
@@ -159,7 +169,8 @@ known-good HDB 630) and the E.A.R.S. Production is blocked until it passes.
   *Detalle* and the screen says so.
 - `golden_volume_pct` is the Windows volume for the Golden Unit. Choose it once
   so the Golden Unit reads about 81 dB SPL, then leave it fixed. **Not set yet:**
-  while it is missing, LevelTest leaves the Golden Unit's volume as it is.
+  while it is missing, 50% is used. The volume is always set and unmuted
+  before the tone, the same way AudioTest does it.
 
 Limits are constants at the top of `calibracion_turno.py` because they are the
 customer's, not station settings.

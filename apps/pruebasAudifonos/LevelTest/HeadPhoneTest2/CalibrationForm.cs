@@ -54,7 +54,7 @@ namespace HeadPhoneTest2
             layout.Controls.Add(lblInfo);
             layout.Controls.Add(new Label { Text = "Entrada (E.A.R.S.):", AutoSize = true, Margin = new Padding(0, 12, 0, 0) });
             layout.Controls.Add(comboIn);
-            layout.Controls.Add(new Label { Text = "Salida (Golden Unit por Bluetooth):", AutoSize = true });
+            layout.Controls.Add(new Label { Text = "Salida (Golden Unit: HDB 630 por Bluetooth o HD 660S2 por cable):", AutoSize = true });
             layout.Controls.Add(comboOut);
             layout.Controls.Add(new Label { Text = "Número de empleado:", AutoSize = true });
             layout.Controls.Add(txtEmployee);
@@ -150,7 +150,8 @@ namespace HeadPhoneTest2
                 await Record("calib_ruido.wav", NoiseSeconds, null, "CHECK 1: midiendo ruido, no toque la estación");
 
                 Info($"CHECK 2 y 3 - Golden Unit\r\n\r\nColoque la Golden Unit sobre el E.A.R.S. (copa izquierda en el lado izquierdo), " +
-                     "encendida y conectada por Bluetooth a esta PC.\r\nPresione Aceptar para reproducir el tono de 1 kHz.");
+                     $"encendida y conectada a \"{output}\" (Bluetooth o cable).\r\n" +
+                     "Debe escuchar un tono de 1 kHz primero en el lado izquierdo y luego en el derecho.\r\nPresione Aceptar para empezar.");
                 if (goldenVolume is int pct && !Form1.SetDeviceVolume(pct, output))
                     Info($"No se pudo ajustar el volumen de \"{output}\".\r\n\r\nPóngalo manualmente en {pct}% (sin silencio) y presione Aceptar.");
                 await Record("calib_golden_l.wav", ToneSeconds, true, "CHECK 2: tono 1 kHz por el lado IZQUIERDO");
@@ -218,7 +219,8 @@ namespace HeadPhoneTest2
             {
                 var tone = new SignalGenerator(SampleRate, 1) { Frequency = 1000, Gain = ToneGain, Type = SignalGeneratorType.Sin }
                     .Take(TimeSpan.FromSeconds(seconds));
-                player.Init(new MonoToStereoSampleProvider(tone) { LeftVolume = left ? 1 : 0, RightVolume = left ? 0 : 1 });
+                // 16 bits como AudioTest, que ya reproduce bien por Bluetooth.
+                player.Init(new MonoToStereoSampleProvider(tone) { LeftVolume = left ? 1 : 0, RightVolume = left ? 0 : 1 }, convertTo16Bit: true);
                 player.Play();
             }
             for (int s = seconds; s > 0; s--)

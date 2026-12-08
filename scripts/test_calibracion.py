@@ -157,7 +157,7 @@ def test_good_station_passes_and_is_released_for_the_shift(tmp):
     assert rows[0]["Estación"] == "EST-01" and rows[0]["ID de la Golden Unit"] == "GU-01"
     assert abs(float(rows[0]["SPL Golden L (dB SPL)"]) - 81.0) <= 0.2
     assert abs(float(rows[0]["SPL Golden R (dB SPL)"]) - 81.0) <= 0.2
-    assert float(rows[0]["Ruido L (dB SPL)"]) < 40
+    assert float(rows[0]["Ruido L (dBA)"]) < 40
     assert set(ct.RECORD_FIELDS) == set(rows[0])
 
     assert run("--estado")[0] == 0
@@ -171,7 +171,7 @@ def test_good_station_passes_and_is_released_for_the_shift(tmp):
 
 def test_each_check_fails_on_its_own(tmp):
     cases = [
-        (dict(noise=45.0), "CHECK 1"),
+        (dict(noise=50.0), "CHECK 1"),
         (dict(golden_l=78.7, golden_r=80.3), "CHECK 2"),
         (dict(golden_l=81.8, golden_r=83.5), "CHECK 3"),
         (dict(golden_l=82.8, golden_r=79.6), "CHECK 4"),
@@ -269,7 +269,8 @@ def test_unmeasured_offset_and_volume_use_the_estimate(tmp):
     code, out = attempt()
     assert code == 0 and "estimado" in out, out
     assert "SPL estimado" in record_rows()[0]["Detalle"]
-    assert json.loads(run("--info")[1])["golden_volume_pct"] is None
+    assert json.loads(run("--info")[1])["golden_volume_pct"] == ct.DEFAULT_GOLDEN_VOLUME_PCT
+    assert "Volumen Golden Unit: 50%" in out
     station(tmp, spl_offset_db="122", golden_volume_pct=150)
     code, out = run("--info")
     assert code == 2 and "spl_offset_db" in out and "golden_volume_pct" in out
@@ -299,6 +300,50 @@ def test_configure_asks_only_for_what_is_missing(tmp):
         before = (tmp / "config.json").read_text(encoding="utf-8")
         assert ct.configure(only_if_missing=False, ask=closed) == 2
     assert (tmp / "config.json").read_text(encoding="utf-8") == before
+
+
+def rumble(spl, hz=20.0):
+    amp = math.sqrt(2) * 10 ** ((spl - OFFSET) / 20)
+    return lambda i, rate: amp * math.sin(2 * math.pi * hz * i / rate)
+
+
+def mix(*gens):
+    return lambda i, rate: sum(g(i, rate) for g in gens)
+
+
+def test_room_rumble_is_not_noise_or_tone(tmp):
+    """On the station an empty E.A.R.S. read 89 dB unweighted: building rumble, not audible noise."""
+    station(tmp)
+    recordings(tmp)
+    loud_hvac = mix(rumble(80.0), hiss(30.0))
+    write_wav(tmp / "ruido.wav", loud_hvac, loud_hvac)
+    write_wav(tmp / "golden_l.wav", mix(tone(amplitude_for_spl(81.0, "L")), rumble(80.0)), rumble(80.0))
+    write_wav(tmp / "golden_r.wav", rumble(80.0), mix(tone(amplitude_for_spl(81.0, "R")), rumble(80.0)))
+    code, out = attempt()
+    assert code == 0, out
+    row = record_rows()[0]
+    assert float(row["Ruido L (dBA)"]) < 45
+    assert abs(float(row["SPL Golden L (dB SPL)"]) - 81.0) <= 0.3, row
+    assert abs(float(row["SPL Golden R (dB SPL)"]) - 81.0) <= 0.3, row
+
+
+def test_silent_golden_unit_is_reported_as_such(tmp):
+    station(tmp)
+    recordings(tmp)
+    write_wav(tmp / "golden_l.wav", hiss(30.0), hiss(30.0))     # tone never reached the E.A.R.S.
+    code, out = attempt()
+    assert code == 1 and "Golden L: no se detecto el tono de 1 kHz" in out, out
+    assert "Golden R: no se detecto" not in out
+
+
+def test_old_record_layout_is_set_aside(tmp):
+    station(tmp)
+    recordings(tmp)
+    (tmp / ct.RECORD_FILE).write_text("Fecha,Ruido L (dB SPL)\n2026-12-07,89.1\n", encoding="utf-8-sig")
+    assert attempt()[0] == 0
+    assert list(record_rows()[0]) == ct.RECORD_FIELDS
+    old = list(tmp.glob("registro_calibracion_anterior_*.csv"))
+    assert len(old) == 1 and "89.1" in old[0].read_text(encoding="utf-8-sig")
 
 
 def test_info_gives_the_form_what_it_shows(tmp):

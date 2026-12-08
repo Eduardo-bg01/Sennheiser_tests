@@ -46,6 +46,8 @@ TONE_HZ = 1000.0
 SAMPLE_RATE = 48000          # miniDSP: calibration files are valid at 48 kHz only
 EARS_GAIN_DB = 18            # gain the calibration files were made at
 CLIP_PEAK_DBFS = -0.1
+TONE_MIN_SNR_DB = 20.0       # 1 kHz must stand this far above the same band in CHECK 1
+DEFAULT_GOLDEN_VOLUME_PCT = 50   # used until golden_volume_pct is tuned; always applied and unmuted
 TRIM_S = 1.0                 # dropped from each end: device start-up and Bluetooth latency
 
 # One shift, 06:00-15:30. A release lasts until the next shift start, so overtime
@@ -60,7 +62,7 @@ CONFIG_DIRS = [Path(__file__).resolve().parent]   # then the working folder, as 
 
 RECORD_FIELDS = [
     "Fecha", "Hora", "Turno", "Estación", "ID del miniDSP EARS", "ID de la Golden Unit",
-    "Ruido L (dB SPL)", "Ruido R (dB SPL)", "SPL Golden L (dB SPL)", "SPL Golden R (dB SPL)",
+    "Ruido L (dBA)", "Ruido R (dBA)", "SPL Golden L (dB SPL)", "SPL Golden R (dB SPL)",
     "Diferencia L-R (dB)", "Resultado general", "Número de empleado", "Comentarios",
     "Intento", "Detalle",
 ]
@@ -90,8 +92,10 @@ def load_config() -> dict:
         cfg["spl_offset_db"] = ESTIMATED_SPL_OFFSET_DB
     elif not isinstance(cfg["spl_offset_db"], (int, float)):
         missing.append("spl_offset_db (numero)")
-    vol = cfg.setdefault("golden_volume_pct", None)   # None: LevelTest leaves the volume alone
-    if vol is not None and (not isinstance(vol, int) or not 1 <= vol <= 100):
+    if cfg.get("golden_volume_pct") is None:
+        cfg["golden_volume_pct"] = DEFAULT_GOLDEN_VOLUME_PCT
+    vol = cfg["golden_volume_pct"]
+    if not isinstance(vol, int) or not 1 <= vol <= 100:
         missing.append("golden_volume_pct (1-100)")
     if missing:
         raise ConfigError("Falta en scripts/config.json, seccion \"calibracion\": " + ", ".join(missing))
@@ -185,7 +189,7 @@ def configure(only_if_missing: bool, ask=input) -> int:
     prompts = {
         "estacion": "Nombre de la estacion",
         "ears_serial": "Serie del E.A.R.S. (etiqueta del equipo)",
-        "golden_unit_id": "ID de la Golden Unit (HDB 630)",
+        "golden_unit_id": "ID de la Golden Unit (HDB 630 o HD 660S2)",
     }
     print("Configuracion de la calibracion de turno (Enter conserva el valor entre corchetes).")
     for key, label in prompts.items():
@@ -257,6 +261,74 @@ def level(samples: list[float]) -> tuple[float, float]:
     return db_from_amplitude(calc_rms(samples)), db_from_amplitude(max((abs(s) for s in samples), default=0.0))
 
 
+def _polymul(a: list[float], b: list[float]) -> list[float]:
+    out = [0.0] * (len(a) + len(b) - 1)
+    for i, x in enumerate(a):
+        for j, y in enumerate(b):
+            out[i + j] += x * y
+    return out
+
+
+def a_weighting(rate: int) -> tuple[list[float], list[float]]:
+    """IEC 61672 A-weighting as a digital filter (bilinear transform), 0 dB at 1 kHz."""
+    poles = [20.598997, 20.598997, 107.65265, 737.86223, 12194.217, 12194.217]
+    k = 2 * rate
+    # Analog H(s) = s^4 / prod(s + w); each (s + w) -> (k(1 - z^-1) + w(1 + z^-1)) / (1 + z^-1).
+    b = [1.0]
+    for _ in range(4):
+        b = _polymul(b, [k, -k])
+    b = _polymul(b, [1.0, 2.0, 1.0])            # (1 + z^-1)^2 left over from the degree difference
+    a = [1.0]
+    for f in poles:
+        w = 2 * math.pi * f
+        a = _polymul(a, [k + w, w - k])
+    z = complex(math.cos(2 * math.pi * TONE_HZ / rate), -math.sin(2 * math.pi * TONE_HZ / rate))
+    num = sum(c * z ** i for i, c in enumerate(b))
+    den = sum(c * z ** i for i, c in enumerate(a))
+    gain = abs(num / den)
+    a0 = a[0]
+    return [c / a0 / gain for c in b], [c / a0 for c in a]
+
+
+def a_weighted_dbfs(samples: list[float], rate: int) -> float:
+    """A-weighted RMS level. Drops rumble and DC that dominate an unweighted reading."""
+    b, a = a_weighting(rate)
+    state = [0.0] * (len(a) - 1)
+    order = len(state)
+    settle = int(0.2 * rate)
+    total, count = 0.0, 0
+    for n, x in enumerate(samples):
+        y = b[0] * x + state[0]
+        for i in range(order - 1):
+            state[i] = b[i + 1] * x - a[i + 1] * y + state[i + 1]
+        state[order - 1] = b[order] * x - a[order] * y
+        if n >= settle:
+            total += y * y
+            count += 1
+    return db_from_amplitude(math.sqrt(total / count) if count else 0.0)
+
+
+def tone_dbfs(samples: list[float], rate: int, freq: float = TONE_HZ) -> float:
+    """RMS level of the freq component only, averaged over 0.1 s Hann blocks.
+
+    Broadband RMS counts room rumble as if it were the tone. Short blocks keep a
+    Bluetooth clock that runs slightly off 48 kHz inside the measured band.
+    """
+    n = rate // 10
+    window = [0.5 - 0.5 * math.cos(2 * math.pi * i / n) for i in range(n)]
+    cos_w = [window[i] * math.cos(2 * math.pi * freq * i / rate) for i in range(n)]
+    sin_w = [window[i] * math.sin(2 * math.pi * freq * i / rate) for i in range(n)]
+    coherent = sum(window)
+    powers = []
+    for start in range(0, len(samples) - n + 1, n):
+        block = samples[start:start + n]
+        re = sum(x * c for x, c in zip(block, cos_w))
+        im = sum(x * s for x, s in zip(block, sin_w))
+        peak = 2 * math.hypot(re, im) / coherent
+        powers.append(peak * peak / 2)
+    return db_from_amplitude(math.sqrt(sum(powers) / len(powers)) if powers else 0.0)
+
+
 def analyze(cfg: dict, noise_wav: Path, golden_l_wav: Path, golden_r_wav: Path) -> dict:
     """Readings and the four checks. Bench problems become FAIL with the reason in "problemas"."""
     corr = {ch: cfg["spl_offset_db"] - raw_at(cfg["raw"][ch], TONE_HZ) for ch in ("L", "R")}
@@ -268,27 +340,37 @@ def analyze(cfg: dict, noise_wav: Path, golden_l_wav: Path, golden_r_wav: Path) 
     noise = {"L": None, "R": None}
     golden = {"L": None, "R": None}
     noise_dbfs = {}
+    noise_tone = {}
+    diagnostics = []
     try:
         nl, nr = read_channels(noise_wav)
         for ch, samples in (("L", nl), ("R", nr)):
             dbfs, peak = level(samples)
-            noise_dbfs[ch] = (round(dbfs, 2), round(peak, 2))
-            noise[ch] = spl(dbfs, ch)
+            noise_dbfs[ch] = (round(dbfs, 2), round(peak, 2))   # db_chart.py baseline: unweighted
+            noise[ch] = spl(a_weighted_dbfs(samples, SAMPLE_RATE), ch)
+            noise_tone[ch] = tone_dbfs(samples, SAMPLE_RATE)
+            diagnostics.append(f"ruido {ch}: sin ponderar {dbfs:.1f} dBFS, banda 1 kHz {noise_tone[ch]:.1f} dBFS")
     except BadRecording as e:
         problems.append(str(e))
     for ch, path in (("L", golden_l_wav), ("R", golden_r_wav)):
         try:
             left, right = read_channels(path)
-            dbfs, peak = level(left if ch == "L" else right)
+            samples = left if ch == "L" else right
+            dbfs, peak = level(samples)
+            tone = tone_dbfs(samples, SAMPLE_RATE)
+            diagnostics.append(f"golden {ch}: sin ponderar {dbfs:.1f} dBFS, tono 1 kHz {tone:.1f} dBFS")
             if peak >= CLIP_PEAK_DBFS:
                 problems.append(f"Golden {ch}: saturacion ({peak:.1f} dBFS); revise volumen y ganancia del E.A.R.S.")
-            golden[ch] = spl(dbfs, ch)
+            if ch in noise_tone and tone - noise_tone[ch] < TONE_MIN_SNR_DB:
+                problems.append(f"Golden {ch}: no se detecto el tono de 1 kHz; revise que la Golden Unit este "
+                                "encendida, conectada a la salida elegida y sin silencio")
+            golden[ch] = spl(tone, ch)
         except BadRecording as e:
             problems.append(str(e))
 
     diff = None if None in golden.values() else round(abs(golden["L"] - golden["R"]), 1)
     checks = [
-        ("CHECK 1 Ruido de fondo", f"L {noise['L']} / R {noise['R']} dB SPL", f"< {NOISE_MAX_SPL:g}",
+        ("CHECK 1 Ruido de fondo", f"L {noise['L']} / R {noise['R']} dBA", f"< {NOISE_MAX_SPL:g}",
          None not in noise.values() and max(noise.values()) < NOISE_MAX_SPL),
         ("CHECK 2 Golden L 1 kHz", f"{golden['L']} dB SPL", f"{GOLDEN_MIN_SPL:g}-{GOLDEN_MAX_SPL:g}",
          golden["L"] is not None and GOLDEN_MIN_SPL <= golden["L"] <= GOLDEN_MAX_SPL),
@@ -298,7 +380,7 @@ def analyze(cfg: dict, noise_wav: Path, golden_l_wav: Path, golden_r_wav: Path) 
          diff is not None and diff <= BALANCE_MAX_DB),
     ]
     return {"noise": noise, "noise_dbfs": noise_dbfs, "golden": golden, "diff": diff,
-            "checks": checks, "problems": problems}
+            "checks": checks, "problems": problems, "diagnostics": diagnostics}
 
 
 def input_problems(input_name: str | None, os_rate: int | None) -> list[str]:
@@ -313,6 +395,12 @@ def input_problems(input_name: str | None, os_rate: int | None) -> list[str]:
 
 
 def append_record(row: dict) -> None:
+    if RECORD_FILE.exists() and RECORD_FILE.stat().st_size:
+        with RECORD_FILE.open(encoding="utf-8-sig", newline="") as f:
+            header = next(csv.reader(f), [])
+        if header != RECORD_FIELDS:
+            # Columns changed between versions: keep the old record whole, start a new one.
+            RECORD_FILE.replace(RECORD_FILE.with_name(f"registro_calibracion_anterior_{datetime.now():%Y%m%d_%H%M%S}.csv"))
     new = not RECORD_FILE.exists() or RECORD_FILE.stat().st_size == 0
     with RECORD_FILE.open("a", newline="", encoding="utf-8-sig") as f:
         writer = csv.DictWriter(f, fieldnames=RECORD_FIELDS)
@@ -346,7 +434,7 @@ def run_attempt(cfg: dict, args, now: datetime) -> int:
             "Fecha": now.strftime("%Y-%m-%d"), "Hora": now.strftime("%H:%M:%S"), "Turno": shift,
             "Estación": cfg["estacion"], "ID del miniDSP EARS": cfg["ears_serial"],
             "ID de la Golden Unit": cfg["golden_unit_id"],
-            "Ruido L (dB SPL)": fmt(result["noise"]["L"]), "Ruido R (dB SPL)": fmt(result["noise"]["R"]),
+            "Ruido L (dBA)": fmt(result["noise"]["L"]), "Ruido R (dBA)": fmt(result["noise"]["R"]),
             "SPL Golden L (dB SPL)": fmt(result["golden"]["L"]), "SPL Golden R (dB SPL)": fmt(result["golden"]["R"]),
             "Diferencia L-R (dB)": fmt(result["diff"]), "Resultado general": verdict,
             "Número de empleado": args.empleado.strip(), "Comentarios": args.comentarios.strip(),
@@ -379,6 +467,9 @@ def run_attempt(cfg: dict, args, now: datetime) -> int:
         print(f"FALLA {p}")
     if cfg["spl_offset_estimated"]:
         print("Nota: dB SPL estimado; spl_offset_db no se ha medido con REW.")
+    print(f"Volumen Golden Unit: {cfg['golden_volume_pct']}%")
+    for line in result["diagnostics"]:
+        print(f"  {line}")
     print(f"RESULTADO: {verdict} - turno {shift}, intento {args.intento}")
     return 0 if passed else 1
 
