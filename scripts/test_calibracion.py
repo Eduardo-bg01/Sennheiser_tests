@@ -270,10 +270,10 @@ def test_unmeasured_offset_and_volume_use_the_estimate(tmp):
     assert code == 0 and "estimado" in out, out
     assert "SPL estimado" in record_rows()[0]["Detalle"]
     assert json.loads(run("--info")[1])["golden_volume_pct"] == ct.DEFAULT_GOLDEN_VOLUME_PCT
-    assert "Volumen Golden Unit: 50%" in out
-    station(tmp, spl_offset_db="122", golden_volume_pct=150)
+    assert "volumen 50%, tono -6 dBFS" in out
+    station(tmp, spl_offset_db="122", golden_volume_pct=150, golden_tono_dbfs=0)
     code, out = run("--info")
-    assert code == 2 and "spl_offset_db" in out and "golden_volume_pct" in out
+    assert code == 2 and "spl_offset_db" in out and "golden_volume_pct" in out and "golden_tono_dbfs" in out
 
 
 def test_configure_asks_only_for_what_is_missing(tmp):
@@ -352,6 +352,39 @@ def test_info_gives_the_form_what_it_shows(tmp):
     info = json.loads(out)
     assert code == 0
     assert info["golden_volume_pct"] == 60 and info["turno"] == "1" and info["ears_serial"] == "860-2747"
+    assert info["golden_tono_dbfs"] == ct.DEFAULT_GOLDEN_TONE_DBFS
+
+
+def test_noisy_room_says_where_the_noise_comes_from(tmp):
+    """Station 2026-12-08: empty E.A.R.S. read ~60 dBA with almost nothing at 1 kHz."""
+    station(tmp)
+    recordings(tmp)
+    hum = mix(rumble(85.0, hz=60.0), hiss(20.0))
+    write_wav(tmp / "ruido.wav", hum, hum)
+    code, out = attempt()
+    assert code == 1 and "FALLA CHECK 1" in out, out
+    assert "ruido L dominado por 63 Hz: baja frecuencia" in out, out
+    assert "por octava (dBA)" in out
+
+
+def test_quiet_room_skips_the_noise_breakdown(tmp):
+    station(tmp)
+    recordings(tmp)
+    code, out = attempt()
+    assert code == 0 and "por octava" not in out and "centrar" not in out, out
+
+
+def test_loud_golden_gets_the_tone_level_that_centres_it(tmp):
+    """Station 2026-12-08: Golden read 94.8 / 91.5 at 50 % volume and -6 dBFS tone."""
+    station(tmp)
+    recordings(tmp, golden_l=94.8, golden_r=91.6)
+    code, out = attempt()
+    assert code == 1
+    assert "golden_tono_dbfs = -18.2 (ahora -6)" in out, out
+    station(tmp, golden_tono_dbfs=-2.0)
+    recordings(tmp, golden_l=70.0, golden_r=70.0)
+    out = attempt()[1]
+    assert "faltan +11.0 dB: ajuste golden_volume_pct" in out, out
 
 
 def main():

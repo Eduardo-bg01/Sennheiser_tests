@@ -118,10 +118,13 @@ known-good unit: an HDB 630 over Bluetooth or an HD 660S2 by cable) and the E.A.
   passes only if `calibracion.txt` holds a PASS from the shift running now, for
   this station, E.A.R.S. and Golden Unit. Otherwise LevelTest opens in
   calibration mode (`CALIBRATION=1`).
-- **Operator steps**: choose the E.A.R.S. input and the Golden Unit's Bluetooth
-  output, type the employee number (and comments if any), confirm the E.A.R.S.
-  serial and Golden Unit ID shown on screen, then follow the prompts. The app
-  sets the Golden Unit to `golden_volume_pct` itself.
+- **Operator steps**: choose the Golden Unit's output (HDB 630 "Headphones" over
+  Bluetooth, or the jack for the HD 660S2), type the employee number (and
+  comments if any), confirm the E.A.R.S. serial and Golden Unit ID shown on
+  screen, then follow the prompts. Only E.A.R.S. inputs are listed. A Bluetooth
+  output in hands-free mode ("Headset", mono) is refused, because it cannot play
+  L and R separately. The app sets `golden_volume_pct` on every channel
+  (balance centred) and unmutes it.
 - **On demand**: `bin\calibracionGolden.bat` runs the same calibration without
   testing a unit, for example after swapping the Golden Unit or the E.A.R.S. It
   ends by showing whether the station is released.
@@ -150,7 +153,9 @@ known-good unit: an HDB 630 over Bluetooth or an HD 660S2 by cable) and the E.A.
   20 dB above the same band in CHECK 1, the attempt fails with "no se detecto el
   tono", meaning the Golden Unit played nothing, played on another output, or is muted.
 - Every attempt also prints the unweighted and 1 kHz levels of each recording
-  (dBFS) for troubleshooting.
+  (dBFS) for troubleshooting. When CHECK 1 fails it also prints the noise per
+  octave band (dBA) and names the loudest band: 31.5-125 Hz points to 60 Hz hum,
+  air conditioning or a vibrating bench; 250 Hz-4 kHz to noise in the area.
 
 - `RAW(1 kHz)` comes from the miniDSP calibration files of that exact E.A.R.S.
   (`scripts/ears/<serial>/L_RAW_<serial>.txt`, `R_RAW_...`). They are
@@ -167,10 +172,12 @@ known-good unit: an HDB 630 over Bluetooth or an HD 660S2 by cable) and the E.A.
   script uses 122.4 dB, read off the REW screenshot in the miniDSP manual. That
   is an estimate for a different unit, so every record gets "SPL estimado" in
   *Detalle* and the screen says so.
-- `golden_volume_pct` is the Windows volume for the Golden Unit. Choose it once
-  so the Golden Unit reads about 81 dB SPL, then leave it fixed. **Not set yet:**
-  while it is missing, 50% is used. The volume is always set and unmuted
-  before the tone, the same way AudioTest does it.
+- `golden_volume_pct` (default 50) is the Windows volume for the Golden Unit, and
+  `golden_tono_dbfs` (default -6, range -60 to -1) is the tone's peak level. Tune
+  only `golden_tono_dbfs`: a change of N dB moves the reading by exactly N dB,
+  while Windows volume steps depend on the headphone. When the Golden is off
+  81 dB SPL, the result prints the value that centres it. Set it once, after
+  `spl_offset_db` is measured, then leave both fixed.
 
 Limits are constants at the top of `calibracion_turno.py` because they are the
 customer's, not station settings.

@@ -47,7 +47,13 @@ SAMPLE_RATE = 48000          # miniDSP: calibration files are valid at 48 kHz on
 EARS_GAIN_DB = 18            # gain the calibration files were made at
 CLIP_PEAK_DBFS = -0.1
 TONE_MIN_SNR_DB = 20.0       # 1 kHz must stand this far above the same band in CHECK 1
-DEFAULT_GOLDEN_VOLUME_PCT = 50   # used until golden_volume_pct is tuned; always applied and unmuted
+DEFAULT_GOLDEN_VOLUME_PCT = 50   # Windows volume, applied and unmuted on both channels every attempt
+DEFAULT_GOLDEN_TONE_DBFS = -6.0  # tone peak level; the dB knob that sets where the Golden lands
+GOLDEN_TONE_RANGE = (-60.0, -1.0)
+GOLDEN_TARGET_SPL = (GOLDEN_MIN_SPL + GOLDEN_MAX_SPL) / 2
+# Octave bands for the CHECK 1 breakdown, with IEC A-weighting at each centre.
+OCTAVES = [(31.5, -39.4), (63, -26.2), (125, -16.1), (250, -8.6), (500, -3.2),
+           (1000, 0.0), (2000, 1.2), (4000, 1.0), (8000, -1.1)]
 TRIM_S = 1.0                 # dropped from each end: device start-up and Bluetooth latency
 
 # One shift, 06:00-15:30. A release lasts until the next shift start, so overtime
@@ -97,6 +103,12 @@ def load_config() -> dict:
     vol = cfg["golden_volume_pct"]
     if not isinstance(vol, int) or not 1 <= vol <= 100:
         missing.append("golden_volume_pct (1-100)")
+    if cfg.get("golden_tono_dbfs") is None:
+        cfg["golden_tono_dbfs"] = DEFAULT_GOLDEN_TONE_DBFS
+    tone_db = cfg["golden_tono_dbfs"]
+    low, high = GOLDEN_TONE_RANGE
+    if isinstance(tone_db, bool) or not isinstance(tone_db, (int, float)) or not low <= tone_db <= high:
+        missing.append(f"golden_tono_dbfs ({low:g} a {high:g})")
     if missing:
         raise ConfigError("Falta en scripts/config.json, seccion \"calibracion\": " + ", ".join(missing))
 
@@ -290,22 +302,56 @@ def a_weighting(rate: int) -> tuple[list[float], list[float]]:
     return [c / a0 / gain for c in b], [c / a0 for c in a]
 
 
-def a_weighted_dbfs(samples: list[float], rate: int) -> float:
-    """A-weighted RMS level. Drops rumble and DC that dominate an unweighted reading."""
-    b, a = a_weighting(rate)
+def lfilter(b: list[float], a: list[float], samples: list[float]) -> list[float]:
+    """IIR filter, direct form II transposed; a[0] must be 1."""
     state = [0.0] * (len(a) - 1)
     order = len(state)
-    settle = int(0.2 * rate)
-    total, count = 0.0, 0
-    for n, x in enumerate(samples):
+    out = []
+    for x in samples:
         y = b[0] * x + state[0]
         for i in range(order - 1):
             state[i] = b[i + 1] * x - a[i + 1] * y + state[i + 1]
         state[order - 1] = b[order] * x - a[order] * y
-        if n >= settle:
-            total += y * y
-            count += 1
-    return db_from_amplitude(math.sqrt(total / count) if count else 0.0)
+        out.append(y)
+    return out
+
+
+def _rms_dbfs(samples: list[float], skip: int) -> float:
+    tail = samples[skip:]
+    return db_from_amplitude(math.sqrt(sum(y * y for y in tail) / len(tail)) if tail else 0.0)
+
+
+def a_weighted_dbfs(samples: list[float], rate: int) -> float:
+    """A-weighted RMS level. Drops rumble and DC that dominate an unweighted reading."""
+    return _rms_dbfs(lfilter(*a_weighting(rate), samples), int(0.2 * rate))
+
+
+def octave_dbfs(samples: list[float], rate: int, seconds: float = 2.0) -> list[tuple[float, float]]:
+    """A-weighted level per octave band of a short excerpt: where the noise comes from.
+
+    A-weighting goes first, so a loud hum cannot leak into the next band and look
+    louder there than it is. Each band is two cascaded RBJ band-pass biquads.
+    """
+    settle = int(0.2 * rate)
+    weighted = lfilter(*a_weighting(rate), samples[:settle + int(seconds * rate)])
+    bands = []
+    for fc, _ in OCTAVES:
+        w0 = 2 * math.pi * fc / rate
+        alpha = math.sin(w0) / (2 * math.sqrt(2))          # Q = sqrt(2): one octave wide
+        a0 = 1 + alpha
+        b = [alpha / a0, 0.0, -alpha / a0]
+        a = [1.0, -2 * math.cos(w0) / a0, (1 - alpha) / a0]
+        bands.append((fc, _rms_dbfs(lfilter(b, a, lfilter(b, a, weighted)), 2 * settle)))
+    return bands
+
+
+def noise_source(fc: float) -> str:
+    if fc <= 125:
+        return ("baja frecuencia: zumbido electrico de 60 Hz (cable USB, tierra, fuente cerca del E.A.R.S.), "
+                "aire acondicionado o vibracion de la mesa")
+    if fc <= 4000:
+        return "banda de voz y maquinas: el ruido del area llega al E.A.R.S."
+    return "agudos: siseo electrico o aire comprimido"
 
 
 def tone_dbfs(samples: list[float], rate: int, freq: float = TONE_HZ) -> float:
@@ -341,10 +387,12 @@ def analyze(cfg: dict, noise_wav: Path, golden_l_wav: Path, golden_r_wav: Path) 
     golden = {"L": None, "R": None}
     noise_dbfs = {}
     noise_tone = {}
+    noise_samples = {}
     diagnostics = []
     try:
         nl, nr = read_channels(noise_wav)
-        for ch, samples in (("L", nl), ("R", nr)):
+        noise_samples = {"L": nl, "R": nr}
+        for ch, samples in noise_samples.items():
             dbfs, peak = level(samples)
             noise_dbfs[ch] = (round(dbfs, 2), round(peak, 2))   # db_chart.py baseline: unweighted
             noise[ch] = spl(a_weighted_dbfs(samples, SAMPLE_RATE), ch)
@@ -367,6 +415,25 @@ def analyze(cfg: dict, noise_wav: Path, golden_l_wav: Path, golden_r_wav: Path) 
             golden[ch] = spl(tone, ch)
         except BadRecording as e:
             problems.append(str(e))
+
+    if any(v is not None and v >= NOISE_MAX_SPL for v in noise.values()):
+        for ch, samples in noise_samples.items():
+            bands = [(fc, spl(dbfs, ch)) for fc, dbfs in octave_dbfs(samples, SAMPLE_RATE)]
+            loudest = max(bands, key=lambda band: band[1])
+            diagnostics.append(f"ruido {ch} por octava (dBA): "
+                               + "  ".join(f"{fc:g}Hz {v:.0f}" for fc, v in bands))
+            diagnostics.append(f"ruido {ch} dominado por {loudest[0]:g} Hz: {noise_source(loudest[0])}")
+    tone_db = cfg["golden_tono_dbfs"]
+    if None not in golden.values() and not any(p.startswith("Golden") for p in problems):
+        mean = (golden["L"] + golden["R"]) / 2
+        if abs(mean - GOLDEN_TARGET_SPL) > 0.5:
+            wanted = round(tone_db + GOLDEN_TARGET_SPL - mean, 1)
+            low, high = GOLDEN_TONE_RANGE
+            diagnostics.append(
+                f"para centrar la Golden en {GOLDEN_TARGET_SPL:g} dB SPL: golden_tono_dbfs = {wanted:g} (ahora {tone_db:g})"
+                if low <= wanted <= high else
+                f"para centrar la Golden en {GOLDEN_TARGET_SPL:g} dB SPL faltan {GOLDEN_TARGET_SPL - mean:+.1f} dB: "
+                f"ajuste golden_volume_pct (golden_tono_dbfs ya esta en su limite)")
 
     diff = None if None in golden.values() else round(abs(golden["L"] - golden["R"]), 1)
     checks = [
@@ -467,7 +534,7 @@ def run_attempt(cfg: dict, args, now: datetime) -> int:
         print(f"FALLA {p}")
     if cfg["spl_offset_estimated"]:
         print("Nota: dB SPL estimado; spl_offset_db no se ha medido con REW.")
-    print(f"Volumen Golden Unit: {cfg['golden_volume_pct']}%")
+    print(f"Golden Unit: volumen {cfg['golden_volume_pct']}%, tono {cfg['golden_tono_dbfs']:g} dBFS")
     for line in result["diagnostics"]:
         print(f"  {line}")
     print(f"RESULTADO: {verdict} - turno {shift}, intento {args.intento}")
@@ -506,7 +573,8 @@ def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
 
     if args.info:
         shift, start = current_shift(cfg["turnos"], now)
-        print(json.dumps({k: cfg[k] for k in ("estacion", "ears_serial", "golden_unit_id", "golden_volume_pct")}
+        print(json.dumps({k: cfg[k] for k in ("estacion", "ears_serial", "golden_unit_id", "golden_volume_pct",
+                                                     "golden_tono_dbfs")}
                          | {"turno": shift, "turno_inicio": start.isoformat(timespec="minutes")},
                          ensure_ascii=False))
         return 0

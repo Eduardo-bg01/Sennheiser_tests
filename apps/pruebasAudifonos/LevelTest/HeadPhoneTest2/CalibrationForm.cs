@@ -15,7 +15,7 @@ namespace HeadPhoneTest2
         internal const int SampleRate = 48000;
         private const int NoiseSeconds = 10;
         private const int ToneSeconds = 6;
-        private const float ToneGain = 0.5f;          // -6 dBFS; el nivel final lo da golden_volume_pct
+        private const string EarsHint = "E.A.R.S";
         private const string DevicesFile = "calibracion_dispositivos.txt";
         private const string Script = "calibracion_turno.py";
 
@@ -35,7 +35,8 @@ namespace HeadPhoneTest2
         private readonly Button btnStart = new() { Text = "Iniciar calibración", AutoSize = true, BackColor = Accent, ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
         private readonly Button btnClose = new() { Text = "Cerrar", AutoSize = true, FlatStyle = FlatStyle.Flat };
 
-        private int? goldenVolume;     // null: volumen sin fijar en config.json, no se toca
+        private int goldenVolume;      // golden_volume_pct de config.json
+        private float toneGain;        // golden_tono_dbfs de config.json, como amplitud pico
         private int attempt;
         private int failures;
         private bool busy;
@@ -80,14 +81,25 @@ namespace HeadPhoneTest2
             string[] remembered;
             try { remembered = File.ReadAllLines(DevicesFile); } catch { remembered = Array.Empty<string>(); }
 
+            // Solo el E.A.R.S.: los archivos de calibracion no valen para otro microfono, y abrir
+            // el microfono de unos audifonos Bluetooth los pasa a manos libres (mono, 16 kHz).
             for (int i = 0; i < WaveIn.DeviceCount; i++)
-                comboIn.Items.Add(WaveIn.GetCapabilities(i).ProductName);
+            {
+                string name = WaveIn.GetCapabilities(i).ProductName;
+                if (name.Contains(EarsHint, StringComparison.OrdinalIgnoreCase))
+                    comboIn.Items.Add(new InputDevice(i, name));
+            }
             for (int i = 0; i < WaveOut.DeviceCount; i++)
                 comboOut.Items.Add(WaveOut.GetCapabilities(i).ProductName);
-            comboIn.SelectedIndex = Pick(comboIn, remembered.ElementAtOrDefault(0), "E.A.R.S");
+            comboIn.SelectedIndex = comboIn.Items.Count > 0 ? 0 : -1;
             comboOut.SelectedIndex = Pick(comboOut, remembered.ElementAtOrDefault(1), "HDB 630");
 
             btnStart.Enabled = false;
+            if (comboIn.Items.Count == 0)
+            {
+                ShowState("No se encontró el E.A.R.S. Conéctelo por USB y vuelva a abrir.", Danger);
+                return;
+            }
             var (code, output) = await RunScript("--info");
             if (code != 0)
             {
@@ -97,8 +109,8 @@ namespace HeadPhoneTest2
             }
             using var info = JsonDocument.Parse(output);
             var root = info.RootElement;
-            var volume = root.GetProperty("golden_volume_pct");
-            goldenVolume = volume.ValueKind == JsonValueKind.Number ? volume.GetInt32() : null;
+            goldenVolume = root.GetProperty("golden_volume_pct").GetInt32();
+            toneGain = (float)Math.Pow(10, root.GetProperty("golden_tono_dbfs").GetDouble() / 20);
             string ears = root.GetProperty("ears_serial").GetString() ?? "";
             string golden = root.GetProperty("golden_unit_id").GetString() ?? "";
             lblInfo.Text = $"Estación: {root.GetProperty("estacion").GetString()}    Turno: {root.GetProperty("turno").GetString()}\r\n" +
@@ -136,8 +148,21 @@ namespace HeadPhoneTest2
                 return;
             }
 
-            string input = (string)comboIn.SelectedItem!;
+            string input = comboIn.SelectedItem!.ToString()!;
             string output = (string)comboOut.SelectedItem!;
+            if (RenderDevice(output) is { } dev)
+            {
+                using (dev)
+                {
+                    if (dev.AudioClient.MixFormat.Channels < 2)
+                    {
+                        Warn($"\"{output}\" está en modo manos libres (mono): así no se puede medir izquierdo y derecho.\r\n\r\n" +
+                             "Elija la salida \"Headphones\"/\"Auriculares\" de la Golden Unit, no \"Headset\"/\"Manos libres\", " +
+                             "y cierre Teams, Zoom o cualquier programa que use su micrófono.");
+                        return;
+                    }
+                }
+            }
             try { File.WriteAllLines(DevicesFile, new[] { input, output }); } catch { }
 
             busy = true;
@@ -152,8 +177,8 @@ namespace HeadPhoneTest2
                 Info($"CHECK 2 y 3 - Golden Unit\r\n\r\nColoque la Golden Unit sobre el E.A.R.S. (copa izquierda en el lado izquierdo), " +
                      $"encendida y conectada a \"{output}\" (Bluetooth o cable).\r\n" +
                      "Debe escuchar un tono de 1 kHz primero en el lado izquierdo y luego en el derecho.\r\nPresione Aceptar para empezar.");
-                if (goldenVolume is int pct && !Form1.SetDeviceVolume(pct, output))
-                    Info($"No se pudo ajustar el volumen de \"{output}\".\r\n\r\nPóngalo manualmente en {pct}% (sin silencio) y presione Aceptar.");
+                if (!SetVolumeBalanced(goldenVolume, output) && !Form1.SetDeviceVolume(goldenVolume, output))
+                    Info($"No se pudo ajustar el volumen de \"{output}\".\r\n\r\nPóngalo manualmente en {goldenVolume}% (sin silencio, balance al centro) y presione Aceptar.");
                 await Record("calib_golden_l.wav", ToneSeconds, true, "CHECK 2: tono 1 kHz por el lado IZQUIERDO");
                 await Record("calib_golden_r.wav", ToneSeconds, false, "CHECK 3: tono 1 kHz por el lado DERECHO");
 
@@ -207,7 +232,7 @@ namespace HeadPhoneTest2
         private async Task Record(string file, int seconds, bool? toneLeft, string what)
         {
             var format = new WaveFormat(SampleRate, 16, 2);
-            using var waveIn = new WaveInEvent { DeviceNumber = comboIn.SelectedIndex, WaveFormat = format };
+            using var waveIn = new WaveInEvent { DeviceNumber = ((InputDevice)comboIn.SelectedItem!).Number, WaveFormat = format };
             using var writer = new WaveFileWriter(file, format);
             using var player = new WaveOutEvent { DeviceNumber = comboOut.SelectedIndex };
             var stopped = new TaskCompletionSource<Exception?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -217,7 +242,7 @@ namespace HeadPhoneTest2
             waveIn.StartRecording();
             if (toneLeft is bool left)
             {
-                var tone = new SignalGenerator(SampleRate, 1) { Frequency = 1000, Gain = ToneGain, Type = SignalGeneratorType.Sin }
+                var tone = new SignalGenerator(SampleRate, 1) { Frequency = 1000, Gain = toneGain, Type = SignalGeneratorType.Sin }
                     .Take(TimeSpan.FromSeconds(seconds));
                 // 16 bits como AudioTest, que ya reproduce bien por Bluetooth.
                 player.Init(new MonoToStereoSampleProvider(tone) { LeftVolume = left ? 1 : 0, RightVolume = left ? 0 : 1 }, convertTo16Bit: true);
@@ -233,6 +258,49 @@ namespace HeadPhoneTest2
             player.Stop();
             if (error != null)
                 throw new InvalidOperationException("La grabación se interrumpió: " + error.Message);
+        }
+
+        private sealed record InputDevice(int Number, string Name)
+        {
+            public override string ToString() => Name;
+        }
+
+        // Salida de Windows con ese nombre de WinMM (cortado a 31 caracteres); null si no se encuentra.
+        private static MMDevice? RenderDevice(string winMmName)
+        {
+            try
+            {
+                using var enumerator = new MMDeviceEnumerator();
+                foreach (var device in enumerator.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
+                {
+                    if (device.FriendlyName.StartsWith(winMmName, StringComparison.OrdinalIgnoreCase))
+                        return device;
+                    device.Dispose();
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        // Volumen, sin silencio, y el mismo nivel en cada canal: un balance L/R olvidado en
+        // Windows sale como diferencia L-R en CHECK 4. VolumeHelper solo fija el volumen general.
+        private static bool SetVolumeBalanced(int percent, string winMmName)
+        {
+            using var device = RenderDevice(winMmName);
+            if (device == null) return false;
+            try
+            {
+                var volume = device.AudioEndpointVolume;
+                volume.Mute = false;
+                float scalar = percent / 100f;
+                for (int i = 0; i < volume.Channels.Count; i++)
+                    volume.Channels[i].VolumeLevelScalar = scalar;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         // Frecuencia que Windows tiene configurada para el E.A.R.S.; null si no se puede leer.
