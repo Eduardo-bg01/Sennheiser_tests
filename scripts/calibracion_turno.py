@@ -16,9 +16,9 @@ miniDSP manual is used and every record says so.
 
   calibracion_turno.py --estado    exit 0 if this shift is released, else 1
   calibracion_turno.py --info      station settings as JSON (for LevelTest)
-  calibracion_turno.py --configurar [--si-falta]
-                                   ask for station name, E.A.R.S. serial and Golden Unit ID
-                                   (build-all.bat runs it with --si-falta)
+  calibracion_turno.py --configurar
+                                   optional: set station name, E.A.R.S. serial and Golden Unit ID
+                                   (otherwise: PC name, the only unit in ears/, "sin registrar")
   calibracion_turno.py --ruido R.wav --golden-l L.wav --golden-r R.wav --empleado N
                                    analyze one attempt: exit 0 PASS, 1 FAIL
 Exit 2: configuration or record problem; nothing was released.
@@ -31,6 +31,7 @@ import json
 import math
 import os
 import re
+import socket
 import sys
 import wave
 from datetime import datetime, timedelta
@@ -47,6 +48,7 @@ SAMPLE_RATE = 48000          # miniDSP: calibration files are valid at 48 kHz on
 EARS_GAIN_DB = 18            # gain the calibration files were made at
 CLIP_PEAK_DBFS = -0.1
 TONE_MIN_SNR_DB = 20.0       # 1 kHz must stand this far above the same band in CHECK 1
+SILENT_INPUT_DBFS = -90.0    # CHECK 1 this low and no tone either: the E.A.R.S. is not recording
 DEFAULT_GOLDEN_VOLUME_PCT = 50   # Windows volume, applied and unmuted on both channels every attempt
 DEFAULT_GOLDEN_TONE_DBFS = -6.0  # tone peak level; the dB knob that sets where the Golden lands
 GOLDEN_TONE_RANGE = (-60.0, -1.0)
@@ -61,6 +63,7 @@ TRIM_S = 1.0                 # dropped from each end: device start-up and Blueto
 DEFAULT_TURNOS = {"1": "06:00"}
 # miniDSP manual, REW screenshot: 83.9 dB SPL at -38.5 dBFS. An estimate, not this unit.
 ESTIMATED_SPL_OFFSET_DB = 122.4
+DEFAULT_GOLDEN_UNIT_ID = "sin registrar"   # until golden_unit_id is set in config.json
 STATUS_FILE = Path("calibracion.txt")
 RECORD_FILE = Path("registro_calibracion.csv")
 EARS_DIR = Path(__file__).resolve().parent / "ears"
@@ -91,8 +94,8 @@ def load_config() -> dict:
             break
     cfg = dict(data.get("calibracion") or {})
 
-    missing = [k for k in ("estacion", "ears_serial", "golden_unit_id")
-               if not str(cfg.get(k) or "").strip()]
+    cfg |= default_identity(cfg)
+    missing = []
     cfg["spl_offset_estimated"] = cfg.get("spl_offset_db") is None
     if cfg["spl_offset_estimated"]:
         cfg["spl_offset_db"] = ESTIMATED_SPL_OFFSET_DB
@@ -119,6 +122,27 @@ def load_config() -> dict:
     cfg["turnos"] = turnos
     cfg["raw"] = {ch: load_raw(cfg["ears_serial"], ch) for ch in ("L", "R")}
     return cfg
+
+
+def default_identity(cal: dict) -> dict:
+    """estacion / ears_serial / golden_unit_id, taking what config.json lacks from the station itself.
+
+    Nobody has to type them: the PC name, the one E.A.R.S. with calibration files in
+    scripts/ears/, and a Golden Unit ID that says it was not registered.
+    """
+    ident = {k: str(cal.get(k) or "").strip() for k in ("estacion", "ears_serial", "golden_unit_id")}
+    if not ident["estacion"]:
+        ident["estacion"] = os.environ.get("COMPUTERNAME") or socket.gethostname()
+    if not ident["ears_serial"]:
+        units = sorted(d.name for d in EARS_DIR.iterdir() if d.is_dir()) if EARS_DIR.exists() else []
+        if len(units) != 1:
+            raise ConfigError(
+                "no se sabe que E.A.R.S. usar: deje en scripts/ears/ solo la carpeta del equipo conectado "
+                f"(hay: {', '.join(units) or 'ninguna'}) o ponga ears_serial en config.json")
+        ident["ears_serial"] = f"{units[0][:3]}-{units[0][3:]}"
+    if not ident["golden_unit_id"]:
+        ident["golden_unit_id"] = DEFAULT_GOLDEN_UNIT_ID
+    return ident
 
 
 def load_raw(serial: str, channel: str) -> list[tuple[float, float]]:
@@ -178,8 +202,8 @@ def validate_employee(text: str) -> str | None:
     return None
 
 
-def configure(only_if_missing: bool, ask=input) -> int:
-    """Write estacion / ears_serial / golden_unit_id into config.json next to this script."""
+def configure(ask=input) -> int:
+    """Optional: write estacion / ears_serial / golden_unit_id into config.json next to this script."""
     path = CONFIG_DIRS[0] / "config.json"
     try:
         data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"endpoint": ""}
@@ -187,17 +211,10 @@ def configure(only_if_missing: bool, ask=input) -> int:
         print(f"{path} no es JSON valido ({e}); corrijalo a mano.")
         return 2
     cal = data.setdefault("calibracion", {})
-    if only_if_missing and all(str(cal.get(k) or "").strip() for k in ("estacion", "ears_serial", "golden_unit_id")):
-        print(f"Calibracion configurada: estacion {cal['estacion']}, E.A.R.S. {cal['ears_serial']}, "
-              f"Golden Unit {cal['golden_unit_id']}.")
-        return 0
-
-    units = sorted(d.name for d in EARS_DIR.iterdir() if d.is_dir()) if EARS_DIR.exists() else []
-    defaults = {
-        "estacion": cal.get("estacion") or os.environ.get("COMPUTERNAME", ""),
-        "ears_serial": cal.get("ears_serial") or (f"{units[0][:3]}-{units[0][3:]}" if len(units) == 1 else ""),
-        "golden_unit_id": cal.get("golden_unit_id") or "",
-    }
+    try:
+        defaults = default_identity(cal)
+    except ConfigError:
+        defaults = default_identity(cal | {"ears_serial": "?"}) | {"ears_serial": ""}
     prompts = {
         "estacion": "Nombre de la estacion",
         "ears_serial": "Serie del E.A.R.S. (etiqueta del equipo)",
@@ -400,6 +417,7 @@ def analyze(cfg: dict, noise_wav: Path, golden_l_wav: Path, golden_r_wav: Path) 
             diagnostics.append(f"ruido {ch}: sin ponderar {dbfs:.1f} dBFS, banda 1 kHz {noise_tone[ch]:.1f} dBFS")
     except BadRecording as e:
         problems.append(str(e))
+    missing_tone = []
     for ch, path in (("L", golden_l_wav), ("R", golden_r_wav)):
         try:
             left, right = read_channels(path)
@@ -410,11 +428,19 @@ def analyze(cfg: dict, noise_wav: Path, golden_l_wav: Path, golden_r_wav: Path) 
             if peak >= CLIP_PEAK_DBFS:
                 problems.append(f"Golden {ch}: saturacion ({peak:.1f} dBFS); revise volumen y ganancia del E.A.R.S.")
             if ch in noise_tone and tone - noise_tone[ch] < TONE_MIN_SNR_DB:
-                problems.append(f"Golden {ch}: no se detecto el tono de 1 kHz; revise que la Golden Unit este "
-                                "encendida, conectada a la salida elegida y sin silencio")
+                missing_tone.append(ch)
             golden[ch] = spl(tone, ch)
         except BadRecording as e:
             problems.append(str(e))
+    # Digital silence everywhere reads as a quiet room, so CHECK 1 alone would pass a dead input.
+    ears_silent = (len(missing_tone) == 2 and len(noise_dbfs) == 2
+                   and all(v[0] < SILENT_INPUT_DBFS for v in noise_dbfs.values()))
+    if ears_silent:
+        problems.append("El E.A.R.S. no esta grabando (solo silencio digital): revise en Windows que su nivel de "
+                        "grabacion este al 100% y sin silencio, y que sea el E.A.R.S. configurado en esta estacion")
+    else:
+        problems += [f"Golden {ch}: no se detecto el tono de 1 kHz; revise que la Golden Unit este "
+                     "encendida, conectada a la salida elegida y sin silencio" for ch in missing_tone]
 
     if any(v is not None and v >= NOISE_MAX_SPL for v in noise.values()):
         for ch, samples in noise_samples.items():
@@ -438,7 +464,7 @@ def analyze(cfg: dict, noise_wav: Path, golden_l_wav: Path, golden_r_wav: Path) 
     diff = None if None in golden.values() else round(abs(golden["L"] - golden["R"]), 1)
     checks = [
         ("CHECK 1 Ruido de fondo", f"L {noise['L']} / R {noise['R']} dBA", f"< {NOISE_MAX_SPL:g}",
-         None not in noise.values() and max(noise.values()) < NOISE_MAX_SPL),
+         None not in noise.values() and max(noise.values()) < NOISE_MAX_SPL and not ears_silent),
         ("CHECK 2 Golden L 1 kHz", f"{golden['L']} dB SPL", f"{GOLDEN_MIN_SPL:g}-{GOLDEN_MAX_SPL:g}",
          golden["L"] is not None and GOLDEN_MIN_SPL <= golden["L"] <= GOLDEN_MAX_SPL),
         ("CHECK 3 Golden R 1 kHz", f"{golden['R']} dB SPL", f"{GOLDEN_MIN_SPL:g}-{GOLDEN_MAX_SPL:g}",
@@ -450,9 +476,13 @@ def analyze(cfg: dict, noise_wav: Path, golden_l_wav: Path, golden_r_wav: Path) 
             "checks": checks, "problems": problems, "diagnostics": diagnostics}
 
 
-def input_problems(input_name: str | None, os_rate: int | None) -> list[str]:
+def input_problems(input_name: str | None, os_rate: int | None, level_pct: int | None = None) -> list[str]:
     """E.A.R.S. settings the calibration files depend on, from what LevelTest saw."""
     problems = []
+    if level_pct is not None and level_pct < 0:
+        problems.append("Windows tiene el E.A.R.S. silenciado; quite el silencio y deje el nivel de grabacion al 100%")
+    elif level_pct is not None and level_pct != 100:
+        problems.append(f"Windows tiene el nivel de grabacion del E.A.R.S. en {level_pct}%; debe estar al 100% y sin silencio")
     gain = re.search(r"Gain:\s*(\d+)\s*dB", input_name or "", re.IGNORECASE)
     if gain and int(gain.group(1)) != EARS_GAIN_DB:
         problems.append(f"E.A.R.S. con ganancia {gain.group(1)} dB; los archivos de calibracion son para {EARS_GAIN_DB} dB")
@@ -488,7 +518,7 @@ def fmt(value) -> str:
 
 def run_attempt(cfg: dict, args, now: datetime) -> int:
     result = analyze(cfg, Path(args.ruido), Path(args.golden_l), Path(args.golden_r))
-    result["problems"] = input_problems(args.entrada, args.frecuencia_os) + result["problems"]
+    result["problems"] = input_problems(args.entrada, args.frecuencia_os, args.nivel_entrada) + result["problems"]
     passed = not result["problems"] and all(ok for *_, ok in result["checks"])
     shift, start = current_shift(cfg["turnos"], now)
     verdict = "PASS" if passed else "FAIL"
@@ -546,7 +576,6 @@ def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
     p.add_argument("--estado", action="store_true")
     p.add_argument("--info", action="store_true")
     p.add_argument("--configurar", action="store_true")
-    p.add_argument("--si-falta", action="store_true", help="with --configurar: only ask if something is missing")
     p.add_argument("--ruido")
     p.add_argument("--golden-l")
     p.add_argument("--golden-r")
@@ -555,10 +584,11 @@ def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
     p.add_argument("--intento", type=int, default=1)
     p.add_argument("--entrada", help="input device name as LevelTest saw it")
     p.add_argument("--frecuencia-os", type=int, help="sample rate Windows has for the E.A.R.S.")
+    p.add_argument("--nivel-entrada", type=int, help="Windows recording level of the E.A.R.S., percent; -1 = muted")
     args = p.parse_args(argv)
     now = now or datetime.now()
     if args.configurar:
-        return configure(args.si_falta)
+        return configure()
 
     try:
         cfg = load_config()

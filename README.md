@@ -41,9 +41,11 @@ run.bat
    batch\build-all.bat
    ```
    This compiles all test apps to `.exe` files in `bin\` and copies `scripts\config.json` to `bin\scripts\`.
-   The first time, it asks for the station name, the E.A.R.S. serial and the
-   Golden Unit ID, and saves them in `scripts\config.json`. Later builds don't
-   ask again. To change them, run `python scripts\calibracion_turno.py --configurar`
+   It asks nothing. The calibration takes the station name from the PC name,
+   the E.A.R.S. serial from the only folder in `scripts\ears\`, and records the
+   Golden Unit ID as "sin registrar". To set real values, add `estacion`,
+   `ears_serial` or `golden_unit_id` to the `calibracion` section of
+   `scripts\config.json` (or run `python scripts\calibracion_turno.py --configurar`)
    and build again.
 3. **Run the full sequence**:
    ```powershell
@@ -120,11 +122,20 @@ known-good unit: an HDB 630 over Bluetooth or an HD 660S2 by cable) and the E.A.
   calibration mode (`CALIBRATION=1`).
 - **Operator steps**: choose the Golden Unit's output (HDB 630 "Headphones" over
   Bluetooth, or the jack for the HD 660S2), type the employee number (and
-  comments if any), confirm the E.A.R.S. serial and Golden Unit ID shown on
-  screen, then follow the prompts. Only E.A.R.S. inputs are listed. A Bluetooth
+  comments if any), then follow the prompts. The E.A.R.S. serial and Golden
+  Unit ID are shown on screen; nothing has to be confirmed. Only E.A.R.S. inputs are listed. A Bluetooth
   output in hands-free mode ("Headset", mono) is refused, because it cannot play
   L and R separately. The app sets `golden_volume_pct` on every channel
-  (balance centred) and unmutes it.
+  (balance centred) and unmutes it. It also sets the E.A.R.S. recording level in Windows to
+  100% and unmutes it (LevelTest does the same before every production test),
+  and fails the attempt if Windows keeps it lower. If CHECK 1 and both tones come
+  back as digital silence, the result says "El E.A.R.S. no esta grabando" and
+  CHECK 1 fails too, because a dead input would otherwise read as a quiet room.
+- **Swapping the E.A.R.S.**: replace the folder in `scripts\ears\` with the new
+  unit's miniDSP RAW files (`scripts\ears\<serial>\`) and build again. Nothing
+  checks which unit is plugged in, so a stale folder means the old unit's
+  calibration is applied. With two folders and no `ears_serial` in config.json,
+  calibration refuses to run rather than guess.
 - **On demand**: `bin\calibracionGolden.bat` runs the same calibration without
   testing a unit, for example after swapping the Golden Unit or the E.A.R.S. It
   ends by showing whether the station is released.

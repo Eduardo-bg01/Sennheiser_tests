@@ -511,8 +511,7 @@ def test_golden_calibration_on_demand(_):
     assert re.search(r'python "%ROOT%scripts\\calibracion_turno\.py" --estado\nset "RC=%errorlevel%"', text)
     assert text.rstrip().endswith("exit /b %RC%")
     build = (REPO / "batch" / "build-all.bat").read_text().replace("\r\n", "\n")
-    configure = build.index('calibracion_turno.py" --configurar --si-falta\nif errorlevel 1 (')
-    assert configure < build.index('call :copy_asset_folder "%ROOT%scripts"'), "answers must reach bin\\scripts"
+    assert "--configurar" not in build, "building must not ask the station anything"
     assert 'copy /Y "%~dp0calibracionGolden.bat" "%BIN_DIR%\\calibracionGolden.bat"' in build
 
 

@@ -134,14 +134,32 @@ def test_shift_boundaries(_):
     assert ct.current_shift({"A": "07:00", "B": "19:00"}, datetime(2026, 12, 8, 3, 0))[0] == "B"
 
 
-def test_unconfigured_station_is_never_released(tmp):
+def test_station_identity_needs_no_typing(tmp):
+    """Nothing is asked at build time: the PC name, the only E.A.R.S. with files, "sin registrar"."""
     (tmp / "config.json").write_text('{"endpoint": ""}', encoding="utf-8")
     ct.CONFIG_DIRS = [tmp]
     os.chdir(tmp)
-    code, out = run("--estado")
-    assert code == 2
-    for key in ("estacion", "ears_serial", "golden_unit_id"):
-        assert key in out
+    saved = os.environ.get("COMPUTERNAME")
+    os.environ["COMPUTERNAME"] = "PC-LINEA-3"
+    try:
+        code, out = run("--info")
+    finally:
+        if saved is None:
+            del os.environ["COMPUTERNAME"]
+        else:
+            os.environ["COMPUTERNAME"] = saved
+    info = json.loads(out)
+    assert code == 0 and info["estacion"] == "PC-LINEA-3", out
+    assert info["ears_serial"] == "860-2747" and info["golden_unit_id"] == ct.DEFAULT_GOLDEN_UNIT_ID
+
+    saved_dir, ct.EARS_DIR = ct.EARS_DIR, tmp / "ears"
+    try:
+        for unit in ("8602747", "8605180"):
+            (ct.EARS_DIR / unit).mkdir(parents=True)
+        code, out = run("--estado")
+        assert code == 2 and "8602747, 8605180" in out, out   # two units: never guess which one
+    finally:
+        ct.EARS_DIR = saved_dir
     station(tmp, turnos={"1": "6:00"})
     assert run("--estado")[0] == 2
 
@@ -276,29 +294,24 @@ def test_unmeasured_offset_and_volume_use_the_estimate(tmp):
     assert code == 2 and "spl_offset_db" in out and "golden_volume_pct" in out and "golden_tono_dbfs" in out
 
 
-def test_configure_asks_only_for_what_is_missing(tmp):
+def test_configure_is_optional_and_checks_the_serial(tmp):
     ct.CONFIG_DIRS = [tmp]
     (tmp / "config.json").write_text('{"endpoint": "https://plus.example/api"}', encoding="utf-8")
-    # Serial without calibration files is refused, Enter takes the only unit in scripts/ears/,
-    # and the Golden Unit ID cannot be left empty.
-    answers = iter(["EST-07", "999-9999", "", "", "GU-07"])
+    # Serial without calibration files is refused, Enter takes the only unit in scripts/ears/.
+    answers = iter(["EST-07", "999-9999", "", "GU-07"])
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        assert ct.configure(only_if_missing=True, ask=lambda _: next(answers)) == 0
+        assert ct.configure(ask=lambda _: next(answers)) == 0
     data = json.loads((tmp / "config.json").read_text(encoding="utf-8"))
     assert data["endpoint"] == "https://plus.example/api", "other settings are kept"
     assert data["calibracion"] == {"estacion": "EST-07", "ears_serial": "860-2747", "golden_unit_id": "GU-07"}
-    assert "No esta el archivo" in out.getvalue() and "obligatorio" in out.getvalue()
+    assert "No esta el archivo" in out.getvalue()
 
-    def never(_):
-        raise AssertionError("configured stations are not asked again")
+    def closed(_):
+        raise EOFError
+    before = (tmp / "config.json").read_text(encoding="utf-8")
     with contextlib.redirect_stdout(io.StringIO()):
-        assert ct.configure(only_if_missing=True, ask=never) == 0
-
-        def closed(_):
-            raise EOFError
-        before = (tmp / "config.json").read_text(encoding="utf-8")
-        assert ct.configure(only_if_missing=False, ask=closed) == 2
+        assert ct.configure(ask=closed) == 2
     assert (tmp / "config.json").read_text(encoding="utf-8") == before
 
 
@@ -385,6 +398,26 @@ def test_loud_golden_gets_the_tone_level_that_centres_it(tmp):
     recordings(tmp, golden_l=70.0, golden_r=70.0)
     out = attempt()[1]
     assert "faltan +11.0 dB: ajuste golden_volume_pct" in out, out
+
+
+def test_silent_ears_is_named_and_never_passes_check_1(tmp):
+    """Station 2026-12-09: a newly connected E.A.R.S. gave digital silence, and CHECK 1 read 22 dBA "OK"."""
+    station(tmp)
+    for name in ("ruido.wav", "golden_l.wav", "golden_r.wav"):
+        write_wav(tmp / name, silence, silence)
+    code, out = attempt()
+    assert code == 1 and "FALLA CHECK 1" in out, out
+    assert "El E.A.R.S. no esta grabando" in out and "Golden L: no se detecto" not in out, out
+
+
+def test_windows_recording_level_must_be_full(tmp):
+    station(tmp)
+    recordings(tmp)
+    assert attempt("--nivel-entrada", "100")[0] == 0
+    code, out = attempt("--nivel-entrada", "4")
+    assert code == 1 and "nivel de grabacion del E.A.R.S. en 4%" in out, out
+    code, out = attempt("--nivel-entrada", "-1")
+    assert code == 1 and "E.A.R.S. silenciado" in out, out
 
 
 def main():

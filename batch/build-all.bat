@@ -31,15 +31,6 @@ call :build_project "LevelTest" "%ROOT%apps\pruebasAudifonos\LevelTest\HeadPhone
 echo.
 echo All builds completed successfully.
 echo.
-echo Station calibration settings...
-REM Asks only when estacion / ears_serial / golden_unit_id are missing. Saved in
-REM scripts\config.json here, so every rebuild copies the same answers to bin.
-python "%ROOT%scripts\calibracion_turno.py" --configurar --si-falta
-if errorlevel 1 (
-    echo Station calibration settings were not saved: see the message above. Python 3 must be on PATH.
-    goto :fail
-)
-echo.
 echo Copying runtime files...
 copy /Y "%~dp0run.bat" "%BIN_DIR%\run.bat" >nul
 copy /Y "%~dp0calibracionGolden.bat" "%BIN_DIR%\calibracionGolden.bat" >nul

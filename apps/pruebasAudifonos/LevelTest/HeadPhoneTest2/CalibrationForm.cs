@@ -29,7 +29,6 @@ namespace HeadPhoneTest2
         private readonly ComboBox comboOut = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 420 };
         private readonly TextBox txtEmployee = new() { Width = 200 };
         private readonly TextBox txtComments = new() { Width = 420 };
-        private readonly CheckBox chkIdentity = new() { AutoSize = true };
         private readonly Label lblStatus = new() { AutoSize = true, Font = new Font("Segoe UI", 14F, FontStyle.Bold), ForeColor = TextPrimary };
         private readonly TextBox txtResult = new() { Multiline = true, ReadOnly = true, Height = 150, Width = 620, Font = new Font("Consolas", 10F), ScrollBars = ScrollBars.Vertical };
         private readonly Button btnStart = new() { Text = "Iniciar calibración", AutoSize = true, BackColor = Accent, ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
@@ -61,7 +60,6 @@ namespace HeadPhoneTest2
             layout.Controls.Add(txtEmployee);
             layout.Controls.Add(new Label { Text = "Comentarios (opcional):", AutoSize = true });
             layout.Controls.Add(txtComments);
-            layout.Controls.Add(chkIdentity);
             layout.Controls.Add(lblStatus);
             layout.Controls.Add(txtResult);
             var buttons = new FlowLayoutPanel { AutoSize = true };
@@ -115,7 +113,6 @@ namespace HeadPhoneTest2
             string golden = root.GetProperty("golden_unit_id").GetString() ?? "";
             lblInfo.Text = $"Estación: {root.GetProperty("estacion").GetString()}    Turno: {root.GetProperty("turno").GetString()}\r\n" +
                            $"E.A.R.S. serie: {ears}    Golden Unit: {golden}";
-            chkIdentity.Text = $"Confirmo que en la mesa están el E.A.R.S. {ears} y la Golden Unit {golden}";
             ShowState("Complete los datos y presione Iniciar calibración.", TextPrimary);
             btnStart.Enabled = true;
         }
@@ -142,11 +139,6 @@ namespace HeadPhoneTest2
                 Warn("Escriba su número de empleado.");
                 return;
             }
-            if (!chkIdentity.Checked)
-            {
-                Warn("Verifique el E.A.R.S. y la Golden Unit en la mesa y marque la confirmación.");
-                return;
-            }
 
             string input = comboIn.SelectedItem!.ToString()!;
             string output = (string)comboOut.SelectedItem!;
@@ -171,6 +163,7 @@ namespace HeadPhoneTest2
             attempt++;
             try
             {
+                int? inputLevel = SetCaptureFull(input);
                 Info("CHECK 1 - Ruido de fondo\r\n\r\nRetire todo lo que esté sobre el E.A.R.S. y mantenga silencio en la estación.\r\nPresione Aceptar para medir " + NoiseSeconds + " s.");
                 await Record("calib_ruido.wav", NoiseSeconds, null, "CHECK 1: midiendo ruido, no toque la estación");
 
@@ -189,6 +182,11 @@ namespace HeadPhoneTest2
                     "--empleado", txtEmployee.Text.Trim(), "--comentarios", txtComments.Text.Trim(),
                     "--intento", attempt.ToString(), "--entrada", input,
                 };
+                if (inputLevel is int level)
+                {
+                    args.Add("--nivel-entrada");
+                    args.Add(level.ToString());
+                }
                 if (OsSampleRate(input) is int hz)
                 {
                     args.Add("--frecuencia-os");
@@ -301,6 +299,37 @@ namespace HeadPhoneTest2
             {
                 return false;
             }
+        }
+
+        // Nivel de grabacion de Windows al 100% y sin silencio. Un E.A.R.S. recien conectado
+        // recibe el nivel que Windows elija, y uno bajo hace que todo se lea decenas de dB abajo.
+        // Devuelve el nivel que quedo (porcentaje, -1 si sigue silenciado) o null si no se encontro.
+        internal static int? SetCaptureFull(string winMmName)
+        {
+            try
+            {
+                using var enumerator = new MMDeviceEnumerator();
+                foreach (var device in enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active))
+                {
+                    using (device)
+                    {
+                        if (!device.FriendlyName.StartsWith(winMmName, StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        var volume = device.AudioEndpointVolume;
+                        try
+                        {
+                            volume.Mute = false;
+                            volume.MasterVolumeLevelScalar = 1f;
+                            for (int i = 0; i < volume.Channels.Count; i++)
+                                volume.Channels[i].VolumeLevelScalar = 1f;
+                        }
+                        catch { }   // se reporta abajo con el nivel que haya quedado
+                        return volume.Mute ? -1 : (int)Math.Round(volume.MasterVolumeLevelScalar * 100);
+                    }
+                }
+            }
+            catch { }
+            return null;
         }
 
         // Frecuencia que Windows tiene configurada para el E.A.R.S.; null si no se puede leer.

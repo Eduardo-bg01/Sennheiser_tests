@@ -320,6 +320,8 @@ namespace HeadPhoneTest2
         void startRecording()
         {
             waveIn.DeviceNumber = inputIndex;
+            // El mismo nivel de grabacion con el que se libero la estacion en la calibracion.
+            CalibrationForm.SetCaptureFull(WaveIn.GetCapabilities(inputIndex).ProductName);
             // 48 kHz: la unica frecuencia para la que valen los archivos de calibracion del E.A.R.S.
             waveIn.WaveFormat = new WaveFormat(CalibrationForm.SampleRate, 16, 2);
             writer = new WaveFileWriter("recorded.wav", waveIn.WaveFormat);
