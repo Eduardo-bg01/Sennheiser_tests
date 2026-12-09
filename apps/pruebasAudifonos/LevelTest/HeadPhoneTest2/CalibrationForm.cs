@@ -4,6 +4,7 @@ using NAudio.Wave.SampleProviders;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace HeadPhoneTest2
 {
@@ -15,7 +16,6 @@ namespace HeadPhoneTest2
         internal const int SampleRate = 48000;
         private const int NoiseSeconds = 10;
         private const int ToneSeconds = 6;
-        private const string EarsHint = "E.A.R.S";
         private const string DevicesFile = "calibracion_dispositivos.txt";
         private const string Script = "calibracion_turno.py";
 
@@ -81,10 +81,16 @@ namespace HeadPhoneTest2
 
             // Solo el E.A.R.S.: los archivos de calibracion no valen para otro microfono, y abrir
             // el microfono de unos audifonos Bluetooth los pasa a manos libres (mono, 16 kHz).
+            // Solo en estereo: Windows tambien lo ofrece en mono, y entonces L y R son la misma senal.
+            int monoEars = 0;
             for (int i = 0; i < WaveIn.DeviceCount; i++)
             {
                 string name = WaveIn.GetCapabilities(i).ProductName;
-                if (name.Contains(EarsHint, StringComparison.OrdinalIgnoreCase))
+                if (!IsEars(name))
+                    continue;
+                if (CaptureFormat(name)?.Channels < 2)
+                    monoEars++;
+                else
                     comboIn.Items.Add(new InputDevice(i, name));
             }
             for (int i = 0; i < WaveOut.DeviceCount; i++)
@@ -95,7 +101,10 @@ namespace HeadPhoneTest2
             btnStart.Enabled = false;
             if (comboIn.Items.Count == 0)
             {
-                ShowState("No se encontró el E.A.R.S. Conéctelo por USB y vuelva a abrir.", Danger);
+                ShowState(monoEars > 0
+                    ? "El E.A.R.S. está en mono en Windows. Sonido > Grabación > E.A.R.S. > Propiedades > " +
+                      "Opciones avanzadas: elija 2 canales, 48000 Hz, y vuelva a abrir."
+                    : "No se encontró el E.A.R.S. Conéctelo por USB y vuelva a abrir.", Danger);
                 return;
             }
             var (code, output) = await RunScript("--info");
@@ -111,8 +120,11 @@ namespace HeadPhoneTest2
             toneGain = (float)Math.Pow(10, root.GetProperty("golden_tono_dbfs").GetDouble() / 20);
             string ears = root.GetProperty("ears_serial").GetString() ?? "";
             string golden = root.GetProperty("golden_unit_id").GetString() ?? "";
+            string earsText = ears == "promedio" ? "no identificado (calibración común)"
+                            : root.GetProperty("ears_detected").GetBoolean() ? $"serie {ears} (detectado)"
+                            : $"serie {ears}";
             lblInfo.Text = $"Estación: {root.GetProperty("estacion").GetString()}    Turno: {root.GetProperty("turno").GetString()}\r\n" +
-                           $"E.A.R.S. serie: {ears}    Golden Unit: {golden}";
+                           $"E.A.R.S.: {earsText}    Golden Unit: {golden}";
             ShowState("Complete los datos y presione Iniciar calibración.", TextPrimary);
             btnStart.Enabled = true;
         }
@@ -187,7 +199,7 @@ namespace HeadPhoneTest2
                     args.Add("--nivel-entrada");
                     args.Add(level.ToString());
                 }
-                if (OsSampleRate(input) is int hz)
+                if (CaptureFormat(input)?.SampleRate is int hz)
                 {
                     args.Add("--frecuencia-os");
                     args.Add(hz.ToString());
@@ -333,18 +345,23 @@ namespace HeadPhoneTest2
         }
 
         // Frecuencia que Windows tiene configurada para el E.A.R.S.; null si no se puede leer.
-        private static int? OsSampleRate(string winMmName)
+        internal static WaveFormat? CaptureFormat(string winMmName)
         {
             try
             {
                 using var enumerator = new MMDeviceEnumerator();
                 foreach (var device in enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active))
-                    if (device.FriendlyName.StartsWith(winMmName, StringComparison.OrdinalIgnoreCase))
-                        return device.AudioClient.MixFormat.SampleRate;
+                    using (device)
+                        if (device.FriendlyName.StartsWith(winMmName, StringComparison.OrdinalIgnoreCase))
+                            return device.AudioClient.MixFormat;
             }
             catch { }
             return null;
         }
+
+        // "E.A.R.S Gain: 18dB" o solo "EARS", segun la version de Windows y del firmware.
+        internal static bool IsEars(string name) =>
+            Regex.IsMatch(name, @"\bE\.?A\.?R\.?S\b", RegexOptions.IgnoreCase);
 
         private static async Task<(int code, string output)> RunScript(params string[] args)
         {

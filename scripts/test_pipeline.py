@@ -512,7 +512,29 @@ def test_golden_calibration_on_demand(_):
     assert text.rstrip().endswith("exit /b %RC%")
     build = (REPO / "batch" / "build-all.bat").read_text().replace("\r\n", "\n")
     assert "--configurar" not in build, "building must not ask the station anything"
-    assert 'copy /Y "%~dp0calibracionGolden.bat" "%BIN_DIR%\\calibracionGolden.bat"' in build
+    assert 'copy /Y "%~dp0calibracionGolden.bat" "%BIN_DIR%\\"' in build
+
+
+def test_build_ships_only_what_the_station_runs(_):
+    """build-all.bat: apps find their files in bin, and nothing stale or developer-only ships."""
+    raw = (REPO / "batch" / "build-all.bat").read_bytes()
+    assert raw.count(b"\n") == raw.count(b"\r\n"), "batch files need CRLF"
+    build = raw.decode().replace("\r\n", "\n")
+    # IncludeAllContentForSelfExtract moves AppContext.BaseDirectory to %TEMP%\.net\...,
+    # where the apps then miss VolumeHelper.exe and write reports nobody reads.
+    assert "IncludeAllContentForSelfExtract" not in build
+    assert "-p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true" in build
+    assert "serial.txt" not in build, "a leftover serial must never ship"
+    assert re.search(r'robocopy "%ROOT%scripts" "%BIN_DIR%\\scripts" /E /XF test_\*\.py config\.example\.json /XD __pycache__', build)
+    assert 'if not exist "%BIN_DIR%\\scripts\\config.json" copy /Y "%ROOT%scripts\\config.example.json"' in build
+    example = json.loads((REPO / "scripts" / "config.example.json").read_text(encoding="utf-8"))
+    assert "ears_serial" not in json.dumps(example), "the template must not pin one E.A.R.S. on every station"
+    # Every project the build publishes exists, and every asset a project ships is in git.
+    for csproj in re.findall(r'call :publish \S+\s+"%ROOT%([^"]+)"', build):
+        path = REPO / csproj.replace("\\", "/")
+        assert path.is_file(), csproj
+        for asset in re.findall(r'(?:Content Include|None Update)="([^"]+)"', path.read_text(encoding="utf-8-sig")):
+            assert (path.parent / asset.replace("\\", "/")).is_file(), f"{csproj}: {asset}"
 
 
 CALIBRATION_FORM = REPO / "apps/pruebasAudifonos/LevelTest/HeadPhoneTest2/CalibrationForm.cs"

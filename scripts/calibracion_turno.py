@@ -32,6 +32,7 @@ import math
 import os
 import re
 import socket
+import subprocess
 import sys
 import wave
 from datetime import datetime, timedelta
@@ -64,6 +65,20 @@ DEFAULT_TURNOS = {"1": "06:00"}
 # miniDSP manual, REW screenshot: 83.9 dB SPL at -38.5 dBFS. An estimate, not this unit.
 ESTIMATED_SPL_OFFSET_DB = 122.4
 DEFAULT_GOLDEN_UNIT_ID = "sin registrar"   # until golden_unit_id is set in config.json
+# Units move between PCs. Each attempt asks Windows which E.A.R.S. is plugged in and applies
+# that unit's own files. If Windows does not say, the station applies a common curve: the
+# midpoint of every unit in ears/, which keeps the worst unit as close as possible.
+# ears_serial in config.json overrides both.
+EARS_AVERAGE = "promedio"
+# Read-only: the E.A.R.S. audio device and its parent USB device, whose ID carries the
+# USB serial number when the device reports one. miniDSP's USB vendor ID is 2752.
+DETECT_PS = (
+    "$d = Get-PnpDevice -PresentOnly | Where-Object { $_.FriendlyName -like '*E.A.R.S*' -or $_.FriendlyName -like '*EARS*' -or "
+    "$_.InstanceId -like 'USB\\VID_2752*' }; "
+    "foreach ($x in $d) { $x.InstanceId; "
+    "(Get-PnpDeviceProperty -InstanceId $x.InstanceId -KeyName DEVPKEY_Device_Parent "
+    "-ErrorAction SilentlyContinue).Data }"
+)
 STATUS_FILE = Path("calibracion.txt")
 RECORD_FILE = Path("registro_calibracion.csv")
 EARS_DIR = Path(__file__).resolve().parent / "ears"
@@ -120,29 +135,90 @@ def load_config() -> dict:
         if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(hhmm)):
             raise ConfigError(f"Turno {name}: hora de inicio invalida \"{hhmm}\" (use HH:MM)")
     cfg["turnos"] = turnos
-    cfg["raw"] = {ch: load_raw(cfg["ears_serial"], ch) for ch in ("L", "R")}
+    cfg["ears_detected"] = False
+    if cfg["ears_serial"] == EARS_AVERAGE:
+        detected = detect_ears_serial()
+        if detected:
+            cfg["ears_serial"], cfg["ears_detected"] = detected, True
+    if cfg["ears_serial"] == EARS_AVERAGE:
+        cfg["raw"] = {ch: average_raw(ch) for ch in ("L", "R")}
+        cfg["ears_uncertainty"] = average_uncertainty(cfg["raw"])
+    else:
+        cfg["raw"] = {ch: load_raw(cfg["ears_serial"], ch) for ch in ("L", "R")}
     return cfg
 
 
 def default_identity(cal: dict) -> dict:
     """estacion / ears_serial / golden_unit_id, taking what config.json lacks from the station itself.
 
-    Nobody has to type them: the PC name, the one E.A.R.S. with calibration files in
+    Nobody has to type them: the PC name, the average of every E.A.R.S. in
     scripts/ears/, and a Golden Unit ID that says it was not registered.
     """
     ident = {k: str(cal.get(k) or "").strip() for k in ("estacion", "ears_serial", "golden_unit_id")}
     if not ident["estacion"]:
         ident["estacion"] = os.environ.get("COMPUTERNAME") or socket.gethostname()
     if not ident["ears_serial"]:
-        units = sorted(d.name for d in EARS_DIR.iterdir() if d.is_dir()) if EARS_DIR.exists() else []
-        if len(units) != 1:
-            raise ConfigError(
-                "no se sabe que E.A.R.S. usar: deje en scripts/ears/ solo la carpeta del equipo conectado "
-                f"(hay: {', '.join(units) or 'ninguna'}) o ponga ears_serial en config.json")
-        ident["ears_serial"] = f"{units[0][:3]}-{units[0][3:]}"
+        ident["ears_serial"] = EARS_AVERAGE
     if not ident["golden_unit_id"]:
         ident["golden_unit_id"] = DEFAULT_GOLDEN_UNIT_ID
     return ident
+
+
+def ears_units() -> list[str]:
+    """Serials (860-xxxx) of every unit with a folder in scripts/ears/."""
+    folders = sorted(d.name for d in EARS_DIR.iterdir() if d.is_dir()) if EARS_DIR.exists() else []
+    return [f"{d[:3]}-{d[3:]}" for d in folders]
+
+
+def average_raw(channel: str) -> list[tuple[float, float]]:
+    """Common RAW curve: at each frequency, the midpoint between the lowest and highest unit.
+
+    A plain mean lets one unusual unit sit far from it (860-5195 L is -2.2 dB at 1 kHz);
+    the midpoint makes the worst unit as close as any curve can.
+    """
+    curves = [load_raw(serial, channel) for serial in ears_units()]
+    if not curves:
+        raise ConfigError("No hay archivos de calibracion en scripts/ears/ (descarguelos de miniDSP por numero de serie)")
+    out = []
+    for f, _ in curves[0]:
+        values = [raw_at(c, f) for c in curves]
+        out.append((f, (min(values) + max(values)) / 2))
+    return out
+
+
+def average_uncertainty(common: dict) -> tuple[float, float]:
+    """(level, L-R) worst-case error at 1 kHz of the common curve against each unit's own files."""
+    level = balance = 0.0
+    centre = {ch: raw_at(common[ch], TONE_HZ) for ch in ("L", "R")}
+    for serial in ears_units():
+        own = {ch: raw_at(load_raw(serial, ch), TONE_HZ) for ch in ("L", "R")}
+        level = max(level, *(abs(own[ch] - centre[ch]) for ch in ("L", "R")))
+        balance = max(balance, abs((own["L"] - own["R"]) - (centre["L"] - centre["R"])))
+    return round(level, 1), round(balance, 1)
+
+
+def windows_device_ids() -> list[str]:
+    """PnP instance IDs of the E.A.R.S. and its USB parent; empty off Windows or on any error."""
+    if os.name != "nt":
+        return []
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", DETECT_PS],
+                             capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [line.strip() for line in out.stdout.splitlines() if line.strip()]
+
+
+def detect_ears_serial(ids: list[str] | None = None) -> str | None:
+    """The connected unit, if Windows reports exactly one serial we have files for."""
+    ids = windows_device_ids() if ids is None else ids
+    found = set()
+    for serial in ears_units():
+        digits = serial.replace("-", "")
+        pattern = re.compile(rf"(?<![0-9A-Za-z]){digits[:3]}-?{digits[3:]}(?![0-9A-Za-z])")
+        if any(pattern.search(text) for text in ids):
+            found.add(serial)
+    return found.pop() if len(found) == 1 else None
 
 
 def load_raw(serial: str, channel: str) -> list[tuple[float, float]]:
@@ -211,13 +287,10 @@ def configure(ask=input) -> int:
         print(f"{path} no es JSON valido ({e}); corrijalo a mano.")
         return 2
     cal = data.setdefault("calibracion", {})
-    try:
-        defaults = default_identity(cal)
-    except ConfigError:
-        defaults = default_identity(cal | {"ears_serial": "?"}) | {"ears_serial": ""}
+    defaults = default_identity(cal)
     prompts = {
         "estacion": "Nombre de la estacion",
-        "ears_serial": "Serie del E.A.R.S. (etiqueta del equipo)",
+        "ears_serial": f"Serie del E.A.R.S. (etiqueta del equipo, o {EARS_AVERAGE})",
         "golden_unit_id": "ID de la Golden Unit (HDB 630 o HD 660S2)",
     }
     print("Configuracion de la calibracion de turno (Enter conserva el valor entre corchetes).")
@@ -231,7 +304,7 @@ def configure(ask=input) -> int:
             if not value:
                 print("  Este dato es obligatorio.")
                 continue
-            if key == "ears_serial":
+            if key == "ears_serial" and value != EARS_AVERAGE:
                 try:
                     load_raw(value, "L"), load_raw(value, "R")
                 except ConfigError as e:
@@ -392,6 +465,16 @@ def tone_dbfs(samples: list[float], rate: int, freq: float = TONE_HZ) -> float:
     return db_from_amplitude(math.sqrt(sum(powers) / len(powers)) if powers else 0.0)
 
 
+def same_signal(left: list[float], right: list[float]) -> bool:
+    """L and R sample-identical: Windows is feeding a mono E.A.R.S. input copied to both channels.
+
+    Two real capsules never agree sample for sample, even in a quiet room; digital silence
+    (both zero) says nothing either way and is left out.
+    """
+    live = [(a, b) for a, b in zip(left, right) if a or b]
+    return len(live) >= SAMPLE_RATE // 10 and sum(a == b for a, b in live) >= 0.99 * len(live)
+
+
 def analyze(cfg: dict, noise_wav: Path, golden_l_wav: Path, golden_r_wav: Path) -> dict:
     """Readings and the four checks. Bench problems become FAIL with the reason in "problemas"."""
     corr = {ch: cfg["spl_offset_db"] - raw_at(cfg["raw"][ch], TONE_HZ) for ch in ("L", "R")}
@@ -435,6 +518,11 @@ def analyze(cfg: dict, noise_wav: Path, golden_l_wav: Path, golden_r_wav: Path) 
     # Digital silence everywhere reads as a quiet room, so CHECK 1 alone would pass a dead input.
     ears_silent = (len(missing_tone) == 2 and len(noise_dbfs) == 2
                    and all(v[0] < SILENT_INPUT_DBFS for v in noise_dbfs.values()))
+    mono = len(noise_samples) == 2 and same_signal(noise_samples["L"], noise_samples["R"])
+    if mono:
+        problems.append("El E.A.R.S. graba en mono (izquierdo y derecho son la misma senal), asi no se puede "
+                        "comparar L y R: en Windows, Sonido > Grabacion > E.A.R.S. > Propiedades > Opciones "
+                        "avanzadas, elija 2 canales, 48000 Hz, y use la entrada estereo del E.A.R.S.")
     if ears_silent:
         problems.append("El E.A.R.S. no esta grabando (solo silencio digital): revise en Windows que su nivel de "
                         "grabacion este al 100% y sin silencio, y que sea el E.A.R.S. configurado en esta estacion")
@@ -470,7 +558,7 @@ def analyze(cfg: dict, noise_wav: Path, golden_l_wav: Path, golden_r_wav: Path) 
         ("CHECK 3 Golden R 1 kHz", f"{golden['R']} dB SPL", f"{GOLDEN_MIN_SPL:g}-{GOLDEN_MAX_SPL:g}",
          golden["R"] is not None and GOLDEN_MIN_SPL <= golden["R"] <= GOLDEN_MAX_SPL),
         ("CHECK 4 Diferencia L-R", f"{diff} dB", f"<= {BALANCE_MAX_DB:g}",
-         diff is not None and diff <= BALANCE_MAX_DB),
+         diff is not None and diff <= BALANCE_MAX_DB and not mono),
     ]
     return {"noise": noise, "noise_dbfs": noise_dbfs, "golden": golden, "diff": diff,
             "checks": checks, "problems": problems, "diagnostics": diagnostics}
@@ -512,6 +600,16 @@ def write_status(payload: dict) -> None:
     os.replace(tmp, STATUS_FILE)
 
 
+def ears_calibration_note(cfg: dict) -> str:
+    """Which E.A.R.S. calibration this attempt used, for the screen and the record."""
+    if cfg["ears_serial"] != EARS_AVERAGE:
+        how = "detectado por Windows" if cfg["ears_detected"] else "fijado en config.json"
+        return f"calibracion propia del E.A.R.S. {cfg['ears_serial']} ({how})"
+    level, balance = cfg["ears_uncertainty"]
+    return (f"E.A.R.S. no identificado: calibracion comun de {len(ears_units())} unidades "
+            f"(error posible hasta {level:g} dB por lado y {balance:g} dB en L-R)")
+
+
 def fmt(value) -> str:
     return "" if value is None else f"{value:.1f}"
 
@@ -524,6 +622,8 @@ def run_attempt(cfg: dict, args, now: datetime) -> int:
     verdict = "PASS" if passed else "FAIL"
 
     notes = ["SPL estimado (spl_offset_db sin medir)"] if cfg["spl_offset_estimated"] else []
+    ears_note = ears_calibration_note(cfg)
+    notes.append(ears_note)
     detail = "; ".join(notes + result["problems"] + [f"{name} fuera de limite"
                                                      for name, _, _, ok in result["checks"] if not ok])
     try:
@@ -564,6 +664,7 @@ def run_attempt(cfg: dict, args, now: datetime) -> int:
         print(f"FALLA {p}")
     if cfg["spl_offset_estimated"]:
         print("Nota: dB SPL estimado; spl_offset_db no se ha medido con REW.")
+    print(f"Nota: {ears_note}")
     print(f"Golden Unit: volumen {cfg['golden_volume_pct']}%, tono {cfg['golden_tono_dbfs']:g} dBFS")
     for line in result["diagnostics"]:
         print(f"  {line}")
@@ -603,8 +704,8 @@ def main(argv: list[str] | None = None, now: datetime | None = None) -> int:
 
     if args.info:
         shift, start = current_shift(cfg["turnos"], now)
-        print(json.dumps({k: cfg[k] for k in ("estacion", "ears_serial", "golden_unit_id", "golden_volume_pct",
-                                                     "golden_tono_dbfs")}
+        print(json.dumps({k: cfg[k] for k in ("estacion", "ears_serial", "ears_detected", "golden_unit_id",
+                                                     "golden_volume_pct", "golden_tono_dbfs")}
                          | {"turno": shift, "turno_inicio": start.isoformat(timespec="minutes")},
                          ensure_ascii=False))
         return 0

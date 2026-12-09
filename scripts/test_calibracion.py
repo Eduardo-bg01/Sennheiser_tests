@@ -38,9 +38,9 @@ def station(tmp, **overrides):
     os.chdir(tmp)
 
 
-def amplitude_for_spl(spl, channel):
+def amplitude_for_spl(spl, channel, ears="860-2747"):
     """Sine peak amplitude that the station reads as `spl` dB SPL on that channel."""
-    raw = ct.raw_at(ct.load_raw("860-2747", channel), ct.TONE_HZ)
+    raw = ct.raw_at(ct.load_raw(ears, channel), ct.TONE_HZ)
     dbfs = spl - OFFSET + raw
     return math.sqrt(2) * 10 ** (dbfs / 20)
 
@@ -64,8 +64,8 @@ def tone(amp):
     return lambda i, rate: amp * math.sin(2 * math.pi * ct.TONE_HZ * i / rate)
 
 
-def hiss(spl):
-    rnd = random.Random(3)
+def hiss(spl, seed=3):
+    rnd = random.Random(seed)
     amp = 10 ** ((spl - OFFSET) / 20) * math.sqrt(3)   # uniform noise: rms = amp / sqrt(3)
     return lambda i, rate: rnd.uniform(-amp, amp)
 
@@ -74,10 +74,10 @@ def silence(i, rate):
     return 0.0
 
 
-def recordings(tmp, noise=30.0, golden_l=81.0, golden_r=81.0, rate=RATE):
-    write_wav(tmp / "ruido.wav", hiss(noise), hiss(noise), rate=rate)
-    write_wav(tmp / "golden_l.wav", tone(amplitude_for_spl(golden_l, "L")), silence, rate=rate)
-    write_wav(tmp / "golden_r.wav", silence, tone(amplitude_for_spl(golden_r, "R")), rate=rate)
+def recordings(tmp, noise=30.0, golden_l=81.0, golden_r=81.0, rate=RATE, ears="860-2747"):
+    write_wav(tmp / "ruido.wav", hiss(noise), hiss(noise, seed=4), rate=rate)    # two capsules, two noises
+    write_wav(tmp / "golden_l.wav", tone(amplitude_for_spl(golden_l, "L", ears)), silence, rate=rate)
+    write_wav(tmp / "golden_r.wav", silence, tone(amplitude_for_spl(golden_r, "R", ears)), rate=rate)
 
 
 def run(*args, now=DAY_SHIFT):
@@ -90,6 +90,23 @@ def run(*args, now=DAY_SHIFT):
 def attempt(*extra, now=DAY_SHIFT, employee="12345"):
     return run("--ruido", "ruido.wav", "--golden-l", "golden_l.wav", "--golden-r", "golden_r.wav",
                "--empleado", employee, *extra, now=now)
+
+
+@contextlib.contextmanager
+def ears_units(tmp, *serials):
+    """scripts/ears/ holding exactly these units (copies of the real 860-2747 files)."""
+    saved, ct.EARS_DIR = ct.EARS_DIR, tmp / "ears"
+    src = saved / "8602747"
+    try:
+        for digits in serials:
+            (ct.EARS_DIR / digits).mkdir(parents=True)
+            for ch in "LR":
+                text = (src / f"{ch}_RAW_8602747.txt").read_text(encoding="utf-8")
+                (ct.EARS_DIR / digits / f"{ch}_RAW_{digits}.txt").write_text(
+                    text.replace("860-2747", f"{digits[:3]}-{digits[3:]}"), encoding="utf-8")
+        yield
+    finally:
+        ct.EARS_DIR = saved
 
 
 def record_rows():
@@ -135,14 +152,15 @@ def test_shift_boundaries(_):
 
 
 def test_station_identity_needs_no_typing(tmp):
-    """Nothing is asked at build time: the PC name, the only E.A.R.S. with files, "sin registrar"."""
+    """Nothing is asked at build time: the PC name, the average E.A.R.S., "sin registrar"."""
     (tmp / "config.json").write_text('{"endpoint": ""}', encoding="utf-8")
     ct.CONFIG_DIRS = [tmp]
     os.chdir(tmp)
     saved = os.environ.get("COMPUTERNAME")
     os.environ["COMPUTERNAME"] = "PC-LINEA-3"
     try:
-        code, out = run("--info")
+        with ears_units(tmp, "8602747"):
+            code, out = run("--info")
     finally:
         if saved is None:
             del os.environ["COMPUTERNAME"]
@@ -150,18 +168,83 @@ def test_station_identity_needs_no_typing(tmp):
             os.environ["COMPUTERNAME"] = saved
     info = json.loads(out)
     assert code == 0 and info["estacion"] == "PC-LINEA-3", out
-    assert info["ears_serial"] == "860-2747" and info["golden_unit_id"] == ct.DEFAULT_GOLDEN_UNIT_ID
+    assert info["ears_serial"] == ct.EARS_AVERAGE and info["golden_unit_id"] == ct.DEFAULT_GOLDEN_UNIT_ID
 
-    saved_dir, ct.EARS_DIR = ct.EARS_DIR, tmp / "ears"
-    try:
-        for unit in ("8602747", "8605180"):
-            (ct.EARS_DIR / unit).mkdir(parents=True)
+    with ears_units(tmp / "none"):
         code, out = run("--estado")
-        assert code == 2 and "8602747, 8605180" in out, out   # two units: never guess which one
+        assert code == 2 and "No hay archivos de calibracion" in out, out
+    station(tmp, ears_serial="860-5180")
+    assert json.loads(run("--info")[1])["ears_serial"] == "860-5180", "a named unit gets its own files"
+
+
+def unidentified_station(tmp):
+    """A station with no ears_serial in config.json: detection first, common curve otherwise."""
+    cfg = {"estacion": "EST-01", "golden_unit_id": "GU-01", "spl_offset_db": OFFSET}
+    (tmp / "config.json").write_text(json.dumps({"calibracion": cfg}), encoding="utf-8")
+    ct.CONFIG_DIRS = [tmp]
+    os.chdir(tmp)
+
+
+@contextlib.contextmanager
+def windows_reports(*ids):
+    saved, ct.windows_device_ids = ct.windows_device_ids, lambda: list(ids)
+    try:
+        yield
     finally:
-        ct.EARS_DIR = saved_dir
+        ct.windows_device_ids = saved
+
+
+def test_common_calibration_is_the_midpoint_of_every_unit(tmp):
+    """Units move between PCs: the common curve sits halfway between the extremes at every frequency."""
+    unidentified_station(tmp)
+    loaded = ct.load_config()
+    assert loaded["ears_serial"] == ct.EARS_AVERAGE and not loaded["ears_detected"]
+    for ch in "LR":
+        units = [ct.raw_at(ct.load_raw(u, ch), ct.TONE_HZ) for u in ct.ears_units()]
+        assert len(units) >= 2
+        assert abs(ct.raw_at(loaded["raw"][ch], ct.TONE_HZ) - (min(units) + max(units)) / 2) < 1e-9
+    # With the 8 real units the worst error is 1.1 dB per side and 1.8 dB in L-R (860-5195).
+    assert loaded["ears_uncertainty"] == (1.1, 1.8), loaded["ears_uncertainty"]
+    recordings(tmp)
+    code, out = attempt()
+    assert code == 0 and "E.A.R.S. no identificado" in out and "1.8 dB en L-R" in out, out
+    row = record_rows()[0]
+    assert row["ID del miniDSP EARS"] == ct.EARS_AVERAGE and "no identificado" in row["Detalle"], row
     station(tmp, turnos={"1": "6:00"})
     assert run("--estado")[0] == 2
+
+
+def test_windows_serial_picks_the_units_own_files(tmp):
+    unidentified_station(tmp)
+    with windows_reports("USB\\VID_2752&PID_0019\\8605195", "USB\\VID_2752&PID_0019&MI_00\\7&1A2B&0&0000"):
+        loaded = ct.load_config()
+        assert loaded["ears_serial"] == "860-5195" and loaded["ears_detected"], loaded["ears_serial"]
+        assert loaded["raw"]["L"] == ct.load_raw("860-5195", "L")
+        assert json.loads(run("--info")[1])["ears_detected"] is True
+        recordings(tmp, ears="860-5195")
+        code, out = attempt()
+        assert code == 0 and "860-5195 (detectado por Windows)" in out, out
+        assert record_rows()[0]["ID del miniDSP EARS"] == "860-5195"
+        assert run("--estado")[0] == 0
+    # The unit is unplugged or swapped: the release was for 860-5195, so the shift needs a new check.
+    with windows_reports("USB\\VID_2752&PID_0019\\8605174"):
+        code, out = run("--estado")
+        assert code == 1 and "ears_serial" in out, out
+
+
+def test_detection_only_trusts_one_known_serial(tmp):
+    known = "USB\\VID_2752&PID_0019\\8605180"
+    assert ct.detect_ears_serial([known]) == "860-5180"
+    assert ct.detect_ears_serial(["Micrófono (E.A.R.S. 860-5180)"]) == "860-5180"
+    assert ct.detect_ears_serial([]) is None, "nothing reported"
+    assert ct.detect_ears_serial([known, "USB\\VID_2752&PID_0019\\8605181"]) is None, "two units"
+    assert ct.detect_ears_serial(["USB\\VID_2752&PID_0019\\8609999"]) is None, "unknown unit"
+    assert ct.detect_ears_serial(["USB\\VID_2752\\86051801", "7&18605180&0"]) is None, "digits inside a longer id"
+    # A serial pinned in config.json wins over whatever Windows reports.
+    station(tmp, ears_serial="860-5174")
+    with windows_reports(known):
+        loaded = ct.load_config()
+    assert loaded["ears_serial"] == "860-5174" and not loaded["ears_detected"]
 
 
 def test_good_station_passes_and_is_released_for_the_shift(tmp):
@@ -297,14 +380,14 @@ def test_unmeasured_offset_and_volume_use_the_estimate(tmp):
 def test_configure_is_optional_and_checks_the_serial(tmp):
     ct.CONFIG_DIRS = [tmp]
     (tmp / "config.json").write_text('{"endpoint": "https://plus.example/api"}', encoding="utf-8")
-    # Serial without calibration files is refused, Enter takes the only unit in scripts/ears/.
+    # Serial without calibration files is refused, Enter keeps the average.
     answers = iter(["EST-07", "999-9999", "", "GU-07"])
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         assert ct.configure(ask=lambda _: next(answers)) == 0
     data = json.loads((tmp / "config.json").read_text(encoding="utf-8"))
     assert data["endpoint"] == "https://plus.example/api", "other settings are kept"
-    assert data["calibracion"] == {"estacion": "EST-07", "ears_serial": "860-2747", "golden_unit_id": "GU-07"}
+    assert data["calibracion"] == {"estacion": "EST-07", "ears_serial": ct.EARS_AVERAGE, "golden_unit_id": "GU-07"}
     assert "No esta el archivo" in out.getvalue()
 
     def closed(_):
@@ -420,8 +503,33 @@ def test_windows_recording_level_must_be_full(tmp):
     assert code == 1 and "E.A.R.S. silenciado" in out, out
 
 
+def mono_copy(path):
+    """What WinMM hands over from a mono endpoint opened as stereo: the one channel twice."""
+    with wave.open(str(path), "rb") as wf:
+        params, frames = wf.getparams(), wf.readframes(wf.getnframes())
+    out = bytearray()
+    for i in range(0, len(frames), 4):
+        out += frames[i:i + 2] * 2
+    with wave.open(str(path), "wb") as wf:
+        wf.setparams(params)
+        wf.writeframes(bytes(out))
+
+
+def test_mono_ears_input_fails_and_says_how_to_fix_it(tmp):
+    """Windows offers the E.A.R.S. in mono too; then L and R are one signal and CHECK 4 means nothing."""
+    station(tmp)
+    recordings(tmp)
+    for name in ("ruido.wav", "golden_l.wav", "golden_r.wav"):
+        mono_copy(tmp / name)
+    code, out = attempt()
+    assert code == 1 and "graba en mono" in out and "2 canales" in out, out
+    assert "FALLA CHECK 4" in out, out
+    assert ct.same_signal([0.0] * 48000, [0.0] * 48000) is False, "digital silence is not proof of mono"
+
+
 def main():
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")]
+    ct.windows_device_ids = lambda: []      # never ask the real Windows while testing
     failed = 0
     home = os.getcwd()
     for name, fn in tests:

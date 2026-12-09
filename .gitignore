@@ -33,13 +33,13 @@ diferencia_minutos.txt
 .venv/
 __pycache__/
 
-# Site config (may contain API endpoint/keys); edit locally, don't commit
+# Station config (may hold the Plus endpoint and its key). Not in git: the build
+# starts bin\scripts\config.json from scripts/config.example.json.
 scripts/config.json
 
-.log
+*.log
 .DS_Store
 pendientes/
-subidas.log
 leveltest_dispositivos.txt
 final_results_converted.xml
 

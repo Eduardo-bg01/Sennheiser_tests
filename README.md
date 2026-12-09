@@ -34,15 +34,21 @@ run.bat
 
 ## Quick start
 
-1. **Install the .NET 9 SDK** from https://aka.ms/dotnet/download (it also
-   builds the apps that target .NET 8; the stations need both desktop runtimes).
+1. **Install the .NET 9 SDK** from https://aka.ms/dotnet/download on the PC that
+   builds (it also builds the apps that target .NET 8). Each `.exe` carries its
+   own .NET, so a station that only runs `bin\` needs no .NET installed.
 2. **Build all projects** from the repo root:
    ```powershell
    batch\build-all.bat
    ```
-   This compiles all test apps to `.exe` files in `bin\` and copies `scripts\config.json` to `bin\scripts\`.
+   This publishes each app as one `.exe` in `bin\`, with its sounds next to it
+   (`bin\audio\`, `bin\PistaAudio\`, `bin\karmaPolice.wav`), and copies `scripts\`
+   to `bin\scripts\` without the developer tests. `bin\scripts\config.json` comes
+   from `scripts\config.json` when you have one; otherwise the first build starts
+   it from `scripts\config.example.json` and later builds leave it alone.
    It asks nothing. The calibration takes the station name from the PC name,
-   the E.A.R.S. serial from the only folder in `scripts\ears\`, and records the
+   the E.A.R.S. calibration from the unit Windows reports, or a common curve for
+   all units in `scripts\ears\` (see "E.A.R.S. units" below), and records the
    Golden Unit ID as "sin registrar". To set real values, add `estacion`,
    `ears_serial` or `golden_unit_id` to the `calibracion` section of
    `scripts\config.json` (or run `python scripts\calibracion_turno.py --configurar`)
@@ -131,11 +137,29 @@ known-good unit: an HDB 630 over Bluetooth or an HD 660S2 by cable) and the E.A.
   and fails the attempt if Windows keeps it lower. If CHECK 1 and both tones come
   back as digital silence, the result says "El E.A.R.S. no esta grabando" and
   CHECK 1 fails too, because a dead input would otherwise read as a quiet room.
-- **Swapping the E.A.R.S.**: replace the folder in `scripts\ears\` with the new
-  unit's miniDSP RAW files (`scripts\ears\<serial>\`) and build again. Nothing
-  checks which unit is plugged in, so a stale folder means the old unit's
-  calibration is applied. With two folders and no `ears_serial` in config.json,
-  calibration refuses to run rather than guess.
+- **Mono E.A.R.S. input**: Windows can offer the E.A.R.S. (shown as "E.A.R.S" or
+  "EARS") in mono. Then L and R are one signal and CHECK 4 compares a channel
+  with itself. The calibration lists only stereo E.A.R.S. inputs, LevelTest
+  picks a stereo one by default, and the script fails any attempt whose noise
+  recording has sample-identical L and R ("El E.A.R.S. graba en mono"). Fix: Sound >
+  Recording > E.A.R.S. > Properties > Advanced: 2 channel, 48000 Hz.
+- **E.A.R.S. units**: units move between PCs, so each attempt picks the
+  calibration in this order:
+  1. `"ears_serial": "860-xxxx"` in the `calibracion` section of
+     `scripts\config.json`, if set.
+  2. The unit Windows reports. The calibration asks Windows (read-only) for the
+     E.A.R.S. USB device IDs and uses that unit's own RAW files when exactly one
+     known serial appears. The screen and the record name the serial.
+  3. Otherwise a **common curve**: at every frequency, halfway between the
+     highest and lowest value of all units in `scripts\ears\` (860-2747, 860-5174,
+     860-5179, 860-5180, 860-5181, 860-5194, 860-5195, 860-5196). Halfway keeps
+     the worst unit as close as possible: at 1 kHz the error is at most 1.1 dB
+     per side and 1.8 dB in L-R (860-5195), against 1.8 / 2.1 dB with a plain
+     average. Records show "promedio", and every attempt prints this error.
+
+  The release is tied to the serial used. If a different unit is plugged in
+  during the shift, the station asks for a new calibration. A new unit: add
+  its folder and build.
 - **On demand**: `bin\calibracionGolden.bat` runs the same calibration without
   testing a unit, for example after swapping the Golden Unit or the E.A.R.S. It
   ends by showing whether the station is released.
@@ -445,8 +469,9 @@ If the report layout changes on purpose, regenerate the golden file with
 
 ## Site configuration
 
-Per-machine settings live in `scripts/config.json` (not tracked in git;
-`build-all.bat` copies it to `bin\scripts\`):
+Per-machine settings live in `scripts/config.json`. It is not in git because it
+holds the Plus endpoint and its key; start it from `scripts/config.example.json`.
+`build-all.bat` copies it to `bin\scripts\`. Every key is optional:
 
 ```json
 {
@@ -457,17 +482,17 @@ Per-machine settings live in `scripts/config.json` (not tracked in git;
   "program": "HP_MXLR2",
   "calibracion": {
     "estacion": "AUDIO-01",
-    "ears_serial": "860-2747",
     "golden_unit_id": "GU-HDB630-01",
     "turnos": { "1": "06:00" }
   }
 }
 ```
 
-`scripts/config.example.json` has the same layout. Until `estacion`,
-`ears_serial` and `golden_unit_id` are set, the station cannot be released and
-`run.bat` stops with code 8. `spl_offset_db` and `golden_volume_pct` are
-optional for now (see "How dB SPL is computed").
+Without a `calibracion` section the station uses the PC name, the E.A.R.S.
+calibration chosen as in "E.A.R.S. units", and "sin registrar" for the Golden
+Unit. Add `"ears_serial": "860-xxxx"` only on a PC that keeps one unit; it
+overrides detection and the common curve. `spl_offset_db` and
+`golden_volume_pct` are optional for now (see "How dB SPL is computed").
 
 `turnos` are shift start times; a release lasts until the next start. The plant
 runs one shift, 06:00–15:30, which is the default: the first run after 06:00
@@ -486,7 +511,8 @@ converter saves the XML but skips the upload with a warning.
 
 ## Requirements
 
-- Windows 10/11 with .NET 9 SDK (WinForms apps).
+- Windows 10/11. Building needs the .NET 9 SDK; the stations run the
+  self-contained `.exe` files and need no .NET installed.
 - Python 3.9+ on PATH (`python`) for aggregation, analysis, and upload.
 - miniDSP E.A.R.S. (stereo USB input) at 18 dB gain, set to 48 kHz in Windows, with its calibration files in `scripts/ears/`.
 - Golden Unit (HDB 630) paired over Bluetooth for the shift calibration.

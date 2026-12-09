@@ -112,7 +112,9 @@ namespace HeadPhoneTest2
             {
                 var deviceInfo = WaveIn.GetCapabilities(i);
                 comboBoxIn.Items.Add(deviceInfo.ProductName);
-                if (earsIndex == -1 && deviceInfo.ProductName.IndexOf("E.A.R.S", StringComparison.OrdinalIgnoreCase) >= 0)
+                // El primer E.A.R.S. en estereo: en mono L y R serian la misma senal.
+                if (earsIndex == -1 && CalibrationForm.IsEars(deviceInfo.ProductName)
+                    && !(CalibrationForm.CaptureFormat(deviceInfo.ProductName)?.Channels < 2))
                     earsIndex = i;
             }
 
