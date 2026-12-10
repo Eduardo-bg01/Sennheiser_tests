@@ -1,7 +1,4 @@
 @echo off
-:: Calibracion de la estacion con la Golden Unit (CHECK 1-4), sin probar unidades.
-:: run.bat ya la pide sola al inicio de cada turno; use este archivo para repetirla
-:: a pedido: despues de cambiar la Golden Unit o el E.A.R.S., o para verificar la estacion.
 setlocal
 set "ROOT=%~dp0"
 pushd "%ROOT%"

@@ -119,25 +119,27 @@ def parse_mic_result(filepath):
     return RESULT_FAIL
 
 def analyze_audio_levels(measurements, balance_db=BALANCE_DB_HD_IE):
-    """Analyze audio measurements for balance, clipping and a live signal on both channels."""
+    """Analyze audio measurements for balance, clipping and a live signal on both channels.
+
+    Limits are applied to the raw values, as LevelTest does on screen; only the stored
+    numbers are rounded. Rounding first made the record disagree with the screen near a limit.
+    """
     results = {}
     left_dbfs = None
     right_dbfs = None
     left_peak = None
     right_peak = None
-    
+
     for m in measurements:
         if m["channel"] == "Left":
-            left_dbfs = round(m["dbfs"], 2)
-            left_peak = round(m["peak_dbfs"], 2)
-            results["left_dbfs"] = left_dbfs
-            results["left_peak"] = left_peak
+            left_dbfs, left_peak = m["dbfs"], m["peak_dbfs"]
+            results["left_dbfs"] = round(left_dbfs, 2)
+            results["left_peak"] = round(left_peak, 2)
         elif m["channel"] == "Right":
-            right_dbfs = round(m["dbfs"], 2)
-            right_peak = round(m["peak_dbfs"], 2)
-            results["right_dbfs"] = right_dbfs
-            results["right_peak"] = right_peak
-    
+            right_dbfs, right_peak = m["dbfs"], m["peak_dbfs"]
+            results["right_dbfs"] = round(right_dbfs, 2)
+            results["right_peak"] = round(right_peak, 2)
+
     if left_dbfs is not None and right_dbfs is not None:
         diff = abs(right_dbfs - left_dbfs)
         results["balance"] = RESULT_PASS if diff <= balance_db else RESULT_FAIL

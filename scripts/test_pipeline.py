@@ -406,6 +406,22 @@ def test_converter_upload_failure_is_kept_and_retried(tmp):
     assert "HTTP 503 bad record" in log and "HTTP 200 <ok/>" in log
 
 
+def test_converter_retry_stops_at_the_first_server_error(tmp):
+    """Plus down: one try, not one timeout per pending record, so the station is not blocked."""
+    pending = tmp / "pendientes"
+    pending.mkdir()
+    for n in range(3):
+        (pending / f"036403112{n}_20261210_080000.xml").write_text("<x/>", encoding="utf-8")
+    received = []
+    server, url = serve([503, 503, 503], received)
+    try:
+        result = converter_cli(tmp, url, "--retry-pending")
+    finally:
+        server.shutdown()
+    assert result.returncode == 1 and len(received) == 1, result.stdout
+    assert len(list(pending.glob("*.xml"))) == 3 and "3 resultado(s) quedan" in result.stdout
+
+
 def test_converter_without_plus_shows_payload_and_keeps_it(tmp):
     (tmp / "final_results.json").write_text(json.dumps({"serial": "0364031120", "distorsion": "PASS"}))
     off = converter_cli(tmp, "")

@@ -153,8 +153,6 @@ def log_upload(what, detail):
     except OSError:
         pass
 
-# Shown while there is no connection to Plus, so the API can be requested
-# with the exact payload and the replies this script already understands.
 EXPECTED_REPLIES = f"""Respuesta que se espera de Plus:
   HTTP 2xx                      -> registrado. Pedir que el cuerpo traiga un ID o codigo de exito
                                    (hoy cualquier 2xx cuenta como subido).
@@ -214,8 +212,7 @@ def retry_pending():
     if not API_ENDPOINT:
         print(f'Sin conexion a Plus: {len(pending)} resultado(s) esperando en {PENDING_DIR}.')
         return len(pending)
-    left = 0
-    for path in pending:
+    for i, path in enumerate(pending):
         status, detail = upload(path.read_text(encoding='utf-8'), path.name)
         if status == 'ok':
             path.unlink()
@@ -224,9 +221,13 @@ def retry_pending():
             path.replace(free_path(REJECTED_DIR, path.name))
             print(f'RECHAZADO por el servidor: {path.name} ({detail}). Movido a {REJECTED_DIR}.')
         else:
-            left += 1
+            # Plus is down or unreachable: every other file would wait out the same
+            # timeout and block the station, so leave the rest for the next run.
+            left = len(pending) - i
             print(f'Sigue pendiente: {path.name} ({detail})')
-    return left
+            print(f'Plus no responde: {left} resultado(s) quedan para la siguiente prueba.')
+            return left
+    return 0
 
 def run():
     parser = argparse.ArgumentParser()

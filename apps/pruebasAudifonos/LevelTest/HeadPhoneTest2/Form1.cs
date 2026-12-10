@@ -451,6 +451,9 @@ namespace HeadPhoneTest2
 
             try
             {
+                // Un results.json de una medicion anterior ("Repetir pruebas") no debe
+                // leerse como esta si db_chart.py falla.
+                File.Delete("results.json");
                 string scriptOutput = RunPythonScript("recorded.wav");
 
                 EvaluateResults("results.json");

@@ -162,6 +162,12 @@ def test_analyze_audio_levels(_):
     near_full_scale = [dict(good[0], peak_dbfs=-0.05), good[1]]
     assert getFinalResults.analyze_audio_levels(near_full_scale)["clipping"] == "FAIL"
 
+    # Same verdict as the LevelTest screen right at a limit: compare raw values, not rounded ones.
+    just_below_clip = [dict(good[0], peak_dbfs=-0.1035), good[1]]      # 16-bit sample 32380
+    assert getFinalResults.analyze_audio_levels(just_below_clip)["clipping"] == "PASS"
+    just_over_balance = [dict(good[0], dbfs=-20.004), dict(good[1], dbfs=-22.0045)]
+    assert getFinalResults.analyze_audio_levels(just_over_balance)["balance"] == "FAIL"
+
     dead = [dict(good[0], dbfs=-120.0, peak_dbfs=-120.0), dict(good[1], dbfs=-120.0, peak_dbfs=-120.0)]
     res = getFinalResults.analyze_audio_levels(dead)
     assert res["deteccion_senal"] == "FAIL" and res["balance"] == "PASS"
