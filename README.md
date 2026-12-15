@@ -66,10 +66,18 @@ batch\build-all.bat oba
 ```
 Builds the same programs, with the same names, into `bin-oba\`. Copy that whole
 folder to the OBA PC and run `run.bat` from it. The `estacion_oba.txt` file
-next to `run.bat` makes it run every test (buttons, audio, microphone, and levels
-for HD/IE models) and skip the per-shift Golden Unit calibration.
-`calibracionGolden.bat` is not included. A normal `build-all.bat` deletes that
-file, so a production station never skips calibration.
+next to `run.bat` puts it in OBA mode:
+
+- Every test on every model: buttons, audio, microphone, and levels (non-HD/IE
+  models included: connect the headset by cable to the E.A.R.S.). For a unit
+  that won't get a microphone test, the operator presses **EL DISPOSITIVO NO
+  TIENE MICROFONO** in MicroTest, and the result records `N/A`.
+- No per-shift Golden Unit calibration. `calibracionGolden.bat` is not included.
+- Nothing is sent to Plus. Each unit's result is saved to
+  `resultados_oba\<serial>_<time>.json`.
+
+A normal `build-all.bat` deletes `estacion_oba.txt`, so a production station
+never skips calibration or the upload.
 
 ### Environment variables
 

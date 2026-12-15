@@ -9,8 +9,9 @@ REM bin\karmaPolice.wav), so the apps find them through their own folder.
 set "ROOT=%~dp0..\"
 set "BIN_DIR=%ROOT%bin"
 REM build-all.bat oba: the same programs, same names, into bin-oba\ for the OBA
-REM station. estacion_oba.txt makes its run.bat run every test (microphone
-REM included) with no shift calibration.
+REM station. estacion_oba.txt makes its run.bat run every test on every model
+REM (microphone and levels included), with no shift calibration and no upload to
+REM Plus: each result is kept in resultados_oba\.
 set "OBA="
 if /i "%~1"=="oba" (
     set "OBA=1"
@@ -41,7 +42,7 @@ copy /Y "%~dp0run.bat" "%BIN_DIR%\" >nul
 if not defined OBA copy /Y "%~dp0calibracionGolden.bat" "%BIN_DIR%\" >nul
 REM A normal build must never keep the OBA marker: that station would skip calibration.
 if defined OBA (
-    > "%BIN_DIR%\estacion_oba.txt" echo Estacion OBA - run.bat corre todas las pruebas sin calibracion de turno. Lo crea build-all.bat oba.
+    > "%BIN_DIR%\estacion_oba.txt" echo Estacion OBA - run.bat corre todas las pruebas, sin calibracion de turno y sin enviar a Plus. Lo crea build-all.bat oba.
 ) else (
     del /q "%BIN_DIR%\estacion_oba.txt" >nul 2>&1
 )
@@ -55,7 +56,7 @@ if not exist "%BIN_DIR%\scripts\config.json" copy /Y "%ROOT%scripts\config.examp
 echo.
 echo Packaging complete. Executables: %BIN_DIR%
 echo Run tests with: %BIN_DIR%\run.bat
-if defined OBA echo OBA station: every test, no shift calibration.
+if defined OBA echo OBA station: every test on every model, no shift calibration, no upload to Plus.
 if not defined OBA echo Golden Unit calibration on demand: %BIN_DIR%\calibracionGolden.bat
 exit /b 0
 

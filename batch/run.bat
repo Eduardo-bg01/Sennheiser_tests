@@ -4,10 +4,12 @@ set "ROOT=%~dp0"
 pushd "%ROOT%"
 
 :: Estacion OBA: build-all.bat oba deja estacion_oba.txt junto a run.bat.
-:: Corre todas las pruebas, microfono incluido, sin la calibracion de turno.
+:: Corre todas las pruebas en todos los modelos (microfono y niveles incluidos),
+:: sin calibracion de turno y sin enviar a Plus.
+set "ESTACION_OBA="
 if exist "%ROOT%estacion_oba.txt" (
+    set "ESTACION_OBA=1"
     set "RUN_MICROPHONE=1"
-    set "SKIP_CALIBRATION=1"
 )
 
 set "APP_DIR=%ROOT%"
@@ -28,11 +30,11 @@ for %%p in (AskForSerial2.exe AudioTest.exe BluetoothHeadphoneTest.exe MicroTest
 del /q Prueba_* results.json MicroTest_* test_results* hearingPass* recorded* final_results* tiempo* diferen* resultado.png >nul 2>&1
 if not defined SKIP_SERIAL_PROMPT del /q serial* >nul 2>&1
 
-if exist pendientes\*.xml (
+if not defined ESTACION_OBA if exist pendientes\*.xml (
     echo Reintentando resultados que no se subieron antes...
     python "%ROOT%scripts\converter.py" --retry-pending
 )
-if exist pendientes\rechazados\*.xml (
+if not defined ESTACION_OBA if exist pendientes\rechazados\*.xml (
     echo ************************************************************
     echo  AVISO: hay resultados RECHAZADOS por el servidor en
     echo  pendientes\rechazados. No se reintentan solos.
@@ -64,7 +66,7 @@ if not exist "%REFURBISH_TOOL%" (
 :: Golden Unit. calibracion_turno.py owns the limits and the record; exit 0 only
 :: when the current shift has a PASS for this station, E.A.R.S. and Golden Unit.
 :: OBA does not release per shift: it skips straight to the tests.
-if defined SKIP_CALIBRATION (
+if defined ESTACION_OBA (
     echo Estacion OBA: todas las pruebas, sin calibracion de turno.
     goto AFTER_CALIBRATION
 )
@@ -240,8 +242,14 @@ if errorlevel 1 (
 for /f "delims=" %%i in ('powershell -command "$t1 = Get-Content tiempo1.txt; $t2 = Get-Content tiempo2.txt; [math]::Round(($t2 - $t1)/60000,2)"') do set diff_min=%%i
 echo %diff_min% > diferencia_minutos.txt
 
-:: converter.py: 0 sent, 1 kept to retry, 2 rejected, 3 no connection to Plus (kept).
 set "UPLOAD_FAILED="
+:: OBA no envia a Plus: el resultado de cada unidad queda en resultados_oba\.
+if defined ESTACION_OBA (
+    call :save_oba_result
+    goto CLEANUP_BLUETOOTH
+)
+
+:: converter.py: 0 sent, 1 kept to retry, 2 rejected, 3 no connection to Plus (kept).
 python "%ROOT%scripts\converter.py"
 set "UPLOAD_RC=%errorlevel%"
 if "%UPLOAD_RC%"=="1" set "UPLOAD_FAILED=1"
@@ -253,6 +261,7 @@ if "%UPLOAD_RC%"=="3" (
 )
 if not "%UPLOAD_RC%"=="0" if not "%UPLOAD_RC%"=="3" if not defined UPLOAD_FAILED set "UPLOAD_FAILED=1"
 
+:CLEANUP_BLUETOOTH
 echo Limpiando dispositivos Bluetooth...
 powershell -NoProfile -Command "$mac = ($env:DEVICE_MAC -replace '[^0-9A-Fa-f]',''); if ($mac.Length -eq 12) { $ErrorActionPreference = 'SilentlyContinue'; Get-PnpDevice -Class Bluetooth | Where-Object { $_.InstanceId -match $mac } | Remove-PnpDevice -Confirm:$false }" >nul 2>&1
 
@@ -316,7 +325,24 @@ set "RUN_LEVEL=0"
 set "LEVEL_MATCH=NO"
 for /f %%r in ('powershell -NoProfile -Command "if ((($env:DEVICE_NAME) -replace '[^A-Za-z0-9]','').ToUpper() -match '(HD|IE)[0-9]') { 'YES' } else { 'NO' }"') do set "LEVEL_MATCH=%%r"
 if /i "!LEVEL_MATCH!"=="YES" set "RUN_LEVEL=1"
+REM OBA mide todos los modelos: el operador conecta el cable al E.A.R.S.
+if defined ESTACION_OBA set "RUN_LEVEL=1"
 echo Modelo detectado: !DEVICE_NAME!  ^(LevelTest: !RUN_LEVEL!, MicroTest: %RUN_MICROPHONE%^)
+exit /b 0
+
+:save_oba_result
+REM final_results.json se borra al iniciar la siguiente unidad: se guarda una copia.
+set "OBA_SERIAL="
+set /p OBA_SERIAL=<serial.txt
+if not exist resultados_oba mkdir resultados_oba
+set "OBA_FILE=resultados_oba\!OBA_SERIAL!_%timestamp%.json"
+copy /Y final_results.json "!OBA_FILE!" >nul
+if errorlevel 1 (
+    echo AVISO: no se pudo guardar el resultado en resultados_oba. Avise al supervisor.
+    pause
+    exit /b 1
+)
+echo Resultado guardado en !OBA_FILE! - no se envia a Plus.
 exit /b 0
 
 :wait_for_result_file
