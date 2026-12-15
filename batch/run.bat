@@ -3,6 +3,13 @@ setlocal EnableDelayedExpansion
 set "ROOT=%~dp0"
 pushd "%ROOT%"
 
+:: Estacion OBA: build-all.bat oba deja estacion_oba.txt junto a run.bat.
+:: Corre todas las pruebas, microfono incluido, sin la calibracion de turno.
+if exist "%ROOT%estacion_oba.txt" (
+    set "RUN_MICROPHONE=1"
+    set "SKIP_CALIBRATION=1"
+)
+
 set "APP_DIR=%ROOT%"
 set "REFURBISH_TOOL=%ROOT%RefurbishToolArvato\RefurbishTool.exe"
 if not exist "%REFURBISH_TOOL%" set "REFURBISH_TOOL=%ROOT%bin\RefurbishToolArvato\RefurbishTool.exe"
@@ -56,6 +63,11 @@ if not exist "%REFURBISH_TOOL%" (
 :: Station release per shift (customer Tooling Calibration): CHECK 1-4 with the
 :: Golden Unit. calibracion_turno.py owns the limits and the record; exit 0 only
 :: when the current shift has a PASS for this station, E.A.R.S. and Golden Unit.
+:: OBA does not release per shift: it skips straight to the tests.
+if defined SKIP_CALIBRATION (
+    echo Estacion OBA: todas las pruebas, sin calibracion de turno.
+    goto AFTER_CALIBRATION
+)
 python "%ROOT%scripts\calibracion_turno.py" --estado
 if errorlevel 1 (
     echo Calibracion de turno requerida - CHECK 1 a 4 con la Golden Unit...
@@ -71,6 +83,7 @@ if errorlevel 1 (
         goto ABORT
     )
 )
+:AFTER_CALIBRATION
 echo.
 
 echo.

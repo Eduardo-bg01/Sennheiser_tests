@@ -59,6 +59,18 @@ run.bat
    ```
    Enter the serial when prompted, or pre-create `bin\serial.txt` and set `SKIP_SERIAL_PROMPT=1`.
 
+### OBA station
+
+```powershell
+batch\build-all.bat oba
+```
+Builds the same programs, with the same names, into `bin-oba\`. Copy that whole
+folder to the OBA PC and run `run.bat` from it. The `estacion_oba.txt` file
+next to `run.bat` makes it run every test (buttons, audio, microphone, and levels
+for HD/IE models) and skip the per-shift Golden Unit calibration.
+`calibracionGolden.bat` is not included. A normal `build-all.bat` deletes that
+file, so a production station never skips calibration.
+
 ### Environment variables
 
 | Variable | Default | Effect |

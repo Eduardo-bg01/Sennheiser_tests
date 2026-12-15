@@ -517,6 +517,22 @@ def test_run_bat_releases_the_station_per_shift(_):
     assert "CALDATE" not in text, "the old once-a-day check must be gone"
 
 
+def test_oba_station_runs_everything_without_calibration(_):
+    """build-all.bat oba: same program names, all tests, no shift gate; a normal build drops the marker."""
+    text = bat_text().replace("\r\n", "\n")
+    marker = text.index('if exist "%ROOT%estacion_oba.txt" (')
+    assert marker < text.index("if not defined RUN_MICROPHONE"), "OBA must turn the mic on before the default"
+    block = text[marker:text.index(")", marker)]
+    assert 'set "RUN_MICROPHONE=1"' in block and 'set "SKIP_CALIBRATION=1"' in block
+    skip = text.index("goto AFTER_CALIBRATION")
+    assert skip < text.index('python "%ROOT%scripts\\calibracion_turno.py" --estado')
+    assert text.index("\n:AFTER_CALIBRATION\n") < text.index('start /wait "" "%APP_DIR%BluetoothHeadphoneTest.exe"')
+    build = (REPO / "batch" / "build-all.bat").read_text().replace("\r\n", "\n")
+    assert 'set "BIN_DIR=%ROOT%bin-oba"' in build
+    assert 'del /q "%BIN_DIR%\\estacion_oba.txt"' in build, "a normal station must never keep the OBA marker"
+    # Same names as every other station: the OBA build publishes the same projects.
+    assert build.count("call :publish ") == 6
+
 def test_golden_calibration_on_demand(_):
     """calibracionGolden.bat runs the same calibration and reports the release like run.bat."""
     raw = (REPO / "batch" / "calibracionGolden.bat").read_bytes()
