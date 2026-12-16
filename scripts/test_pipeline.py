@@ -566,6 +566,29 @@ def test_oba_ignores_a_full_scale_peak(tmp):
     assert 'set "ESTACION_OBA=1"' in bat_text()
 
 
+
+def test_loud_momentum_passes(tmp):
+    """A loud non-HD/IE unit (L -2.63, R -3.76 dBFS) passes: volume is never judged, only the L-R balance."""
+    files = unit(**{"results.json": results_json(left=-2.63, right=-3.76, left_peak=-0.5, right_peak=-1.0)})
+    _, data, result = run_station(tmp, files, ("--some", "--require-levels"))
+    assert result == "PASS" and data["balance"] == "PASS" and data["volume"] == "N/A", (data, result)
+    src = LEVELTEST.read_text(encoding="utf-8-sig")
+    # Volume only shows the L/R levels; the L-R difference is judged by Balance.
+    flow = cs_method(src, "void stopActions(")
+    assert "levelImg.Image = null;" in flow and "levelImg.Image = volumePass" not in flow
+    assert "demasiado alto" not in src and "muy bajo (no se escucha)" not in src
+
+
+def test_leveltest_picks_the_tested_headphones_and_shows_every_warning(_):
+    """Output 'Headphones (<model>)' from DEVICE_NAME wins over the remembered one; warnings are never cut off."""
+    src = LEVELTEST.read_text(encoding="utf-8-sig")
+    load_out = cs_method(src, "private void LoadOutputDevices()")
+    assert load_out.index('IndexOfModelOutput(Environment.GetEnvironmentVariable("DEVICE_NAME"))') \
+        < load_out.index("RememberedDevices()")
+    assert 'string tag = "(" + model.Trim() + ")";' in src, "a Hands-Free endpoint must not match"
+    for label in ("balanceDetails", "levelDetails", "clippingDetails"):
+        assert f"FitToText({label});" in cs_method(src, "void stopActions(")
+
 def test_golden_calibration_on_demand(_):
     """calibracionGolden.bat runs the same calibration and reports the release like run.bat."""
     raw = (REPO / "batch" / "calibracionGolden.bat").read_bytes()

@@ -133,9 +133,25 @@ namespace HeadPhoneTest2
             for (int i = 0; i < WaveOut.DeviceCount; i++)
                 comboBoxOut.Items.Add(WaveOut.GetCapabilities(i).ProductName);
 
-            // Sin adivinar: la salida del jack cambia por estacion. Si no hay una
-            // recordada el operador la elige una vez (btnNext no deja seguir sin ella).
-            comboBoxOut.SelectedIndex = comboBoxOut.Items.IndexOf(RememberedDevices().ElementAtOrDefault(1) ?? "");
+            // Primero la salida del audifono en prueba: Windows la nombra con el modelo del
+            // reporte de botones ("Headphones (<modelo>)"; run.bat pasa DEVICE_NAME). El
+            // "Headset (... Hands-Free)" no coincide. Si no, la ultima usada; si tampoco, el
+            // operador la elige (btnNext no deja seguir sin ella).
+            int byModel = IndexOfModelOutput(Environment.GetEnvironmentVariable("DEVICE_NAME"));
+            comboBoxOut.SelectedIndex = byModel >= 0
+                ? byModel
+                : comboBoxOut.Items.IndexOf(RememberedDevices().ElementAtOrDefault(1) ?? "");
+        }
+
+        private int IndexOfModelOutput(string? model)
+        {
+            if (string.IsNullOrWhiteSpace(model))
+                return -1;
+            string tag = "(" + model.Trim() + ")";
+            for (int i = 0; i < comboBoxOut.Items.Count; i++)
+                if (((string)comboBoxOut.Items[i]).Contains(tag, StringComparison.OrdinalIgnoreCase))
+                    return i;
+            return -1;
         }
 
         private static int VolumeFromEnv(string name, int fallback) =>
@@ -533,29 +549,10 @@ namespace HeadPhoneTest2
                         balanceDetails.Text += "\n" + (level_left > level_right ? "IZQUIERDO" : "DERECHO") + " más fuerte";
                     }
 
-                    bool leftOk = level_left >= -30 && level_left <= -10;
-                    bool rightOk = level_right >= -30 && level_right <= -10;
-                    if (!hideVolume)
-                    {
-                        bool volumePass = leftOk && rightOk;
-                        levelImg.Image = volumePass ? Properties.Resources.check : Properties.Resources.x;
-                        levelDetails.ForeColor = volumePass ? TextPrimary : Danger;
-                        if (!volumePass)
-                        {
-                            var issues = new List<string>();
-                            if (!leftOk)
-                                issues.Add("IZQUIERDO " + (level_left < -30 ? "muy bajo (no se escucha)" : "demasiado alto"));
-                            if (!rightOk)
-                                issues.Add("DERECHO " + (level_right < -30 ? "muy bajo (no se escucha)" : "demasiado alto"));
-                            levelDetails.Text += "\nVolumen: " + string.Join(", ", issues);
-                        }
-                    }
-                    else
-                    {
-                        // HD/IE: show L/R values neutrally, no ✔/✖ — visible & understandable
-                        levelImg.Image = null;
-                        levelDetails.ForeColor = TextPrimary;
-                    }
+                    // Volumen solo muestra los niveles I/D, sin ✔/✖, en todos los modelos: la
+                    // diferencia entre ellos la juzga Balance (getFinalResults.py guarda volume N/A).
+                    levelImg.Image = null;
+                    levelDetails.ForeColor = TextPrimary;
 
                     if (IgnoreClipping)
                     {
@@ -573,6 +570,10 @@ namespace HeadPhoneTest2
                             clippingDetails.Text += "\nVolumen excesivo (clipping)";
                         }
                     }
+
+                    FitToText(balanceDetails);
+                    FitToText(levelDetails);
+                    FitToText(clippingDetails);
 
                     // Solo queda visible si el operador registró la falla por falta de audio.
                     signalWarnLabel.Visible = signal_present != true;
@@ -599,6 +600,15 @@ namespace HeadPhoneTest2
                     title, MessageBoxButtons.OK, icon);
                 Reset();
             });
+        }
+
+        // Alto segun el texto: con 64 px fijos un aviso de dos lineas quedaba cortado.
+        // La imagen ✔/✖ de arriba (Dock Fill) se encoge para dejarle lugar.
+        private static void FitToText(Label label)
+        {
+            Size needed = TextRenderer.MeasureText(label.Text, label.Font,
+                new Size(label.Width, int.MaxValue), TextFormatFlags.WordBreak);
+            label.Height = Math.Max(64, needed.Height + 8);
         }
 
         private static string DeadChannels(double left, double right)
