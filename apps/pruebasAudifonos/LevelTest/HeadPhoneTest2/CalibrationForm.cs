@@ -19,10 +19,10 @@ namespace HeadPhoneTest2
         private const string DevicesFile = "calibracion_dispositivos.txt";
         private const string Script = "calibracion_turno.py";
 
-        private static readonly Color Accent = ColorTranslator.FromHtml("#0099BB");
-        private static readonly Color Success = ColorTranslator.FromHtml("#00A85A");
-        private static readonly Color Danger = ColorTranslator.FromHtml("#CC2222");
-        private static readonly Color TextPrimary = ColorTranslator.FromHtml("#1A2640");
+        private static readonly Color Accent = StationTheme.Accent;
+        private static readonly Color Success = StationTheme.Success;
+        private static readonly Color Danger = StationTheme.Danger;
+        private static readonly Color TextPrimary = StationTheme.TextPrimary;
 
         private readonly Label lblInfo = new() { AutoSize = true, Font = new Font("Segoe UI", 11F) };
         private readonly ComboBox comboIn = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 420 };
@@ -44,7 +44,7 @@ namespace HeadPhoneTest2
         {
             Text = "Calibración de turno";
             Font = new Font("Segoe UI", 10F);
-            BackColor = ColorTranslator.FromHtml("#F4F7FC");
+            BackColor = StationTheme.Bg;
             StartPosition = FormStartPosition.CenterScreen;
             AutoSize = true;
             AutoSizeMode = AutoSizeMode.GrowAndShrink;

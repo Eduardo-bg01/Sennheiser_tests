@@ -306,6 +306,7 @@ def test_audiotest_rs_verdict_needs_every_input(_):
 
 
 LEVELTEST = REPO / "apps/pruebasAudifonos/LevelTest/HeadPhoneTest2/Form1.cs"
+LEVELTEST_RESULTS = LEVELTEST.with_name("ResultsView.cs")
 
 
 def test_leveltest_thresholds_match_python(_):
@@ -334,7 +335,7 @@ def test_leveltest_bench_problems_record_no_verdict(_):
     """Dead E.A.R.S., clipping and room noise are bench problems: results.json is discarded."""
     src = LEVELTEST.read_text(encoding="utf-8-sig")
     flow = cs_method(src, "void stopActions(")
-    show = flow.index("ApplyVolumeVisibility();")
+    show = flow.index("resultsView.ShowResults(")
     for guard in ("DeadChannels(level_left, level_right)", "peak >= ClipPeakDbfs", "signal_present != true"):
         at = flow.index(guard)
         assert at < show and "DiscardAndRepeat(" in flow[at:show], guard
@@ -574,8 +575,8 @@ def test_loud_momentum_passes(tmp):
     assert result == "PASS" and data["balance"] == "PASS" and data["volume"] == "N/A", (data, result)
     src = LEVELTEST.read_text(encoding="utf-8-sig")
     # Volume only shows the L/R levels; the L-R difference is judged by Balance.
-    flow = cs_method(src, "void stopActions(")
-    assert "levelImg.Image = null;" in flow and "levelImg.Image = volumePass" not in flow
+    volume_card = src[src.index("private CardData VolumeCard()"):src.index("private CardData ClippingCard()")]
+    assert "Verdict.Info" in volume_card and "Verdict.Fail" not in volume_card
     assert "demasiado alto" not in src and "muy bajo (no se escucha)" not in src
 
 
@@ -586,8 +587,68 @@ def test_leveltest_picks_the_tested_headphones_and_shows_every_warning(_):
     assert load_out.index('IndexOfModelOutput(Environment.GetEnvironmentVariable("DEVICE_NAME"))') \
         < load_out.index("RememberedDevices()")
     assert 'string tag = "(" + model.Trim() + ")";' in src, "a Hands-Free endpoint must not match"
-    for label in ("balanceDetails", "levelDetails", "clippingDetails"):
-        assert f"FitToText({label});" in cs_method(src, "void stopActions(")
+    # Every text on the results screen is sized from its measured, word-wrapped height.
+    view = LEVELTEST_RESULTS.read_text(encoding="utf-8-sig")
+    assert view.count("TextFormatFlags.WordBreak") >= 2 and "FitWarning()" in view
+    assert "NoSignalWarning()" in cs_method(src, "void stopActions(")
+
+
+STATION_CSPROJS = [
+    "apps/FunctionalButtonTest/BluetoothHeadphoneTest.csproj",
+    "apps/MicroTestCloud/MicroTestCloud/MicroTestCloud.csproj",
+    "apps/pruebasAudifonos/AskForSerial2/AskForSerial2/AskForSerial2.csproj",
+    "apps/pruebasAudifonos/AudioTest/AudioTest/AudioTest.csproj",
+    "apps/pruebasAudifonos/LevelTest/HeadPhoneTest2/HeadPhoneTest2.csproj",
+]
+
+
+def test_every_station_app_uses_the_one_theme(_):
+    """All 5 apps compile apps/Shared/StationTheme.cs; the palette hex lives only there."""
+    for rel in STATION_CSPROJS:
+        proj = (REPO / rel).read_text(encoding="utf-8-sig")
+        assert re.search(r'Compile Include="[.\\/]+Shared[\\/]StationTheme\.cs"', proj), rel
+    theme = REPO / "apps/Shared/StationTheme.cs"
+    stray = [str(f.relative_to(REPO)) for f in (REPO / "apps").rglob("*.cs")
+             if f != theme and "/obj/" not in f.as_posix() and "/bin/" not in f.as_posix()
+             and re.search(r"(?i)#0099BB|FromHtml\(", f.read_text(encoding="utf-8-sig", errors="replace"))]
+    assert not stray, stray
+
+
+def test_button_test_starts_testing_and_moves_on_by_itself(_):
+    """No 'Listo' preparation step; an all-PASS summary closes itself, any FAIL waits."""
+    manager = cs_source("TestStepManager.cs")
+    assert "HeadphonesOnPanel" not in manager and "HeadphonesOnPanel" not in cs_source("TestPanels.cs")
+    assert "ShowTest(1);" in cs_method(manager, "public bool Initialize(")
+    show = cs_method(manager, "public void ShowTest(")
+    assert "_steps[index - 1]()" in show and "index > _steps.Count" in show
+    summary = cs_source("SummaryPanel.cs")
+    assert re.search(r"if \(passed\)\s*StartAutoClose\(", summary), "auto-close only when everything passed"
+    assert "AutoCloseSeconds = 3" in summary
+    restart = summary[summary.index("btnNew.Click +="):]
+    assert restart.index("StopAutoClose();") < restart.index("OnRestart?.Invoke"), "NUEVA PRUEBA cancels it"
+    assert "StopAutoClose();" in cs_method(summary, "protected override void Dispose(")
+
+
+def test_microtest_defaults_to_the_voice_track(_):
+    """'Bocina (Pista)' plays PistaAudio/VozParaPruebaMicrofono.mp3 and is the default mode."""
+    src = (REPO / "apps/MicroTestCloud/MicroTestCloud/Form1.cs").read_text(encoding="utf-8-sig")
+    assert "private bool _modoBocina = true;" in src
+    bocina = src[src.index("rbBocina = new RadioButton"):]
+    voz = src[src.index("rbVoz = new RadioButton"):]
+    assert "Checked = true," in bocina[:bocina.index("};")]
+    assert "Checked = false," in voz[:voz.index("};")]
+
+
+def test_leveltest_takes_about_30_seconds_and_unlocks_next_with_the_results(_):
+    """The sweep skips its 5 s silent lead-in; Next waits for the results, not for a timer."""
+    src = LEVELTEST.read_text(encoding="utf-8-sig")
+    play = cs_method(src, "void playAudio(")
+    assert "audioFile.CurrentTime = SweepLeadIn;" in play
+    assert "TimeSpan.FromSeconds(5)" in src
+    assert "seconds2 = (int)Math.Ceiling((audioFile.TotalTime - audioFile.CurrentTime)" in play
+    assert "activateButtons();" not in cs_method(src, "private void Timer_Tick(")
+    flow = cs_method(src, "void stopActions(")
+    assert flow.index("resultsView.ShowResults(") < flow.index("activateButtons();")
 
 def test_golden_calibration_on_demand(_):
     """calibracionGolden.bat runs the same calibration and reports the release like run.bat."""

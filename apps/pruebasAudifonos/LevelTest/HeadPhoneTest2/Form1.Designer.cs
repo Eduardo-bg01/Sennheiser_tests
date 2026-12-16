@@ -32,22 +32,6 @@
             tableLayoutPanel1 = new TableLayoutPanel();
             panelContainer = new Panel();
             content6 = new Panel();
-            panel12 = new Panel();
-            btnRepeat = new Button();
-            tableLayoutPanel4 = new TableLayoutPanel();
-            panel9 = new Panel();
-            balanceImg = new PictureBox();
-            balanceDetails = new Label();
-            label7 = new Label();
-            panel10 = new Panel();
-            levelImg = new PictureBox();
-            levelDetails = new Label();
-            label8 = new Label();
-            panel11 = new Panel();
-            clippingImg = new PictureBox();
-            clippingDetails = new Label();
-            label9 = new Label();
-            label6 = new Label();
             content3 = new Panel();
             panel8 = new Panel();
             pictureBox2 = new PictureBox();
@@ -85,14 +69,6 @@
             tableLayoutPanel1.SuspendLayout();
             panelContainer.SuspendLayout();
             content6.SuspendLayout();
-            panel12.SuspendLayout();
-            tableLayoutPanel4.SuspendLayout();
-            panel9.SuspendLayout();
-            ((System.ComponentModel.ISupportInitialize)balanceImg).BeginInit();
-            panel10.SuspendLayout();
-            ((System.ComponentModel.ISupportInitialize)levelImg).BeginInit();
-            panel11.SuspendLayout();
-            ((System.ComponentModel.ISupportInitialize)clippingImg).BeginInit();
             content3.SuspendLayout();
             panel8.SuspendLayout();
             ((System.ComponentModel.ISupportInitialize)pictureBox2).BeginInit();
@@ -152,9 +128,6 @@
             // content6
             // 
             content6.BackColor = Color.White;
-            content6.Controls.Add(panel12);
-            content6.Controls.Add(tableLayoutPanel4);
-            content6.Controls.Add(label6);
             content6.Dock = DockStyle.Fill;
             content6.Location = new Point(0, 0);
             content6.Name = "content6";
@@ -162,191 +135,6 @@
             content6.Size = new Size(1173, 405);
             content6.TabIndex = 3;
             content6.Visible = false;
-            // 
-            // panel12
-            // 
-            panel12.Controls.Add(btnRepeat);
-            panel12.Dock = DockStyle.Bottom;
-            panel12.Location = new Point(10, 301);
-            panel12.Name = "panel12";
-            panel12.Size = new Size(1153, 94);
-            panel12.TabIndex = 4;
-            // 
-            // btnRepeat
-            // 
-            btnRepeat.AutoSize = true;
-            btnRepeat.BackColor = SystemColors.InactiveCaption;
-            btnRepeat.FlatAppearance.BorderSize = 0;
-            btnRepeat.FlatStyle = FlatStyle.Flat;
-            btnRepeat.Font = new Font("Segoe UI", 19.8000011F, FontStyle.Bold, GraphicsUnit.Point, 0);
-            btnRepeat.Location = new Point(440, 11);
-            btnRepeat.Name = "btnRepeat";
-            btnRepeat.Size = new Size(282, 56);
-            btnRepeat.TabIndex = 1;
-            btnRepeat.Text = "Repetir pruebas";
-            btnRepeat.UseVisualStyleBackColor = false;
-            btnRepeat.Click += btnRepeat_Click;
-            // 
-            // tableLayoutPanel4
-            // 
-            tableLayoutPanel4.ColumnCount = 3;
-            tableLayoutPanel4.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33F));
-            tableLayoutPanel4.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33F));
-            tableLayoutPanel4.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34F));
-            tableLayoutPanel4.Controls.Add(panel9, 0, 0);
-            tableLayoutPanel4.Controls.Add(panel10, 1, 0);
-            tableLayoutPanel4.Controls.Add(panel11, 2, 0);
-            tableLayoutPanel4.Dock = DockStyle.Top;
-            tableLayoutPanel4.Location = new Point(10, 57);
-            tableLayoutPanel4.Name = "tableLayoutPanel4";
-            tableLayoutPanel4.RowCount = 2;
-            tableLayoutPanel4.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
-            tableLayoutPanel4.RowStyles.Add(new RowStyle(SizeType.Absolute, 20F));
-            tableLayoutPanel4.Size = new Size(1153, 338);
-            tableLayoutPanel4.TabIndex = 3;
-            // 
-            // panel9
-            // 
-            panel9.Controls.Add(balanceImg);
-            panel9.Controls.Add(balanceDetails);
-            panel9.Controls.Add(label7);
-            panel9.Dock = DockStyle.Fill;
-            panel9.Location = new Point(3, 3);
-            panel9.Name = "panel9";
-            panel9.Size = new Size(374, 312);
-            panel9.TabIndex = 0;
-            // 
-            // balanceImg
-            // 
-            balanceImg.Dock = DockStyle.Fill;
-            balanceImg.Location = new Point(0, 51);
-            balanceImg.Name = "balanceImg";
-            balanceImg.Padding = new Padding(10);
-            balanceImg.Size = new Size(374, 197);
-            balanceImg.SizeMode = PictureBoxSizeMode.Zoom;
-            balanceImg.TabIndex = 2;
-            balanceImg.TabStop = false;
-            // 
-            // balanceDetails
-            // 
-            balanceDetails.Dock = DockStyle.Bottom;
-            balanceDetails.Font = new Font("Segoe UI", 18F, FontStyle.Regular, GraphicsUnit.Point, 0);
-            balanceDetails.Location = new Point(0, 248);
-            balanceDetails.Name = "balanceDetails";
-            balanceDetails.Size = new Size(374, 64);
-            balanceDetails.TabIndex = 1;
-            balanceDetails.Text = "label10";
-            balanceDetails.TextAlign = ContentAlignment.MiddleCenter;
-            // 
-            // label7
-            // 
-            label7.Dock = DockStyle.Top;
-            label7.Font = new Font("Segoe UI", 19.8000011F, FontStyle.Bold, GraphicsUnit.Point, 0);
-            label7.Location = new Point(0, 0);
-            label7.Name = "label7";
-            label7.Size = new Size(374, 51);
-            label7.TabIndex = 0;
-            label7.Text = "Balance de volumen";
-            label7.TextAlign = ContentAlignment.TopCenter;
-            // 
-            // panel10
-            // 
-            panel10.Controls.Add(levelImg);
-            panel10.Controls.Add(levelDetails);
-            panel10.Controls.Add(label8);
-            panel10.Dock = DockStyle.Fill;
-            panel10.Location = new Point(383, 3);
-            panel10.Name = "panel10";
-            panel10.Size = new Size(374, 312);
-            panel10.TabIndex = 1;
-            // 
-            // levelImg
-            // 
-            levelImg.Dock = DockStyle.Fill;
-            levelImg.Location = new Point(0, 51);
-            levelImg.Name = "levelImg";
-            levelImg.Padding = new Padding(10);
-            levelImg.Size = new Size(374, 197);
-            levelImg.SizeMode = PictureBoxSizeMode.Zoom;
-            levelImg.TabIndex = 3;
-            levelImg.TabStop = false;
-            // 
-            // levelDetails
-            // 
-            levelDetails.Dock = DockStyle.Bottom;
-            levelDetails.Font = new Font("Segoe UI", 18F, FontStyle.Regular, GraphicsUnit.Point, 0);
-            levelDetails.Location = new Point(0, 248);
-            levelDetails.Name = "levelDetails";
-            levelDetails.Size = new Size(374, 64);
-            levelDetails.TabIndex = 2;
-            levelDetails.Text = "label10";
-            levelDetails.TextAlign = ContentAlignment.MiddleCenter;
-            // 
-            // label8
-            // 
-            label8.Dock = DockStyle.Top;
-            label8.Font = new Font("Segoe UI", 19.8000011F, FontStyle.Bold, GraphicsUnit.Point, 0);
-            label8.Location = new Point(0, 0);
-            label8.Name = "label8";
-            label8.Size = new Size(374, 51);
-            label8.TabIndex = 1;
-            label8.Text = "Volumen";
-            label8.TextAlign = ContentAlignment.TopCenter;
-            // 
-            // panel11
-            // 
-            panel11.Controls.Add(clippingImg);
-            panel11.Controls.Add(clippingDetails);
-            panel11.Controls.Add(label9);
-            panel11.Dock = DockStyle.Fill;
-            panel11.Location = new Point(763, 3);
-            panel11.Name = "panel11";
-            panel11.Size = new Size(387, 312);
-            panel11.TabIndex = 2;
-            // 
-            // clippingImg
-            // 
-            clippingImg.Dock = DockStyle.Fill;
-            clippingImg.Location = new Point(0, 51);
-            clippingImg.Name = "clippingImg";
-            clippingImg.Padding = new Padding(10);
-            clippingImg.Size = new Size(387, 197);
-            clippingImg.SizeMode = PictureBoxSizeMode.Zoom;
-            clippingImg.TabIndex = 3;
-            clippingImg.TabStop = false;
-            // 
-            // clippingDetails
-            // 
-            clippingDetails.Dock = DockStyle.Bottom;
-            clippingDetails.Font = new Font("Segoe UI", 18F, FontStyle.Regular, GraphicsUnit.Point, 0);
-            clippingDetails.Location = new Point(0, 248);
-            clippingDetails.Name = "clippingDetails";
-            clippingDetails.Size = new Size(387, 64);
-            clippingDetails.TabIndex = 2;
-            clippingDetails.Text = "label10";
-            clippingDetails.TextAlign = ContentAlignment.MiddleCenter;
-            // 
-            // label9
-            // 
-            label9.Dock = DockStyle.Top;
-            label9.Font = new Font("Segoe UI", 19.8000011F, FontStyle.Bold, GraphicsUnit.Point, 0);
-            label9.Location = new Point(0, 0);
-            label9.Name = "label9";
-            label9.Size = new Size(387, 51);
-            label9.TabIndex = 1;
-            label9.Text = "Clipping";
-            label9.TextAlign = ContentAlignment.TopCenter;
-            // 
-            // label6
-            // 
-            label6.Dock = DockStyle.Top;
-            label6.Font = new Font("Segoe UI", 22.2F, FontStyle.Bold, GraphicsUnit.Point, 0);
-            label6.Location = new Point(10, 10);
-            label6.Name = "label6";
-            label6.Size = new Size(1153, 47);
-            label6.TabIndex = 2;
-            label6.Text = "Resultados de la prueba";
-            label6.TextAlign = ContentAlignment.MiddleCenter;
             // 
             // content3
             // 
@@ -779,15 +567,6 @@
             tableLayoutPanel1.ResumeLayout(false);
             panelContainer.ResumeLayout(false);
             content6.ResumeLayout(false);
-            panel12.ResumeLayout(false);
-            panel12.PerformLayout();
-            tableLayoutPanel4.ResumeLayout(false);
-            panel9.ResumeLayout(false);
-            ((System.ComponentModel.ISupportInitialize)balanceImg).EndInit();
-            panel10.ResumeLayout(false);
-            ((System.ComponentModel.ISupportInitialize)levelImg).EndInit();
-            panel11.ResumeLayout(false);
-            ((System.ComponentModel.ISupportInitialize)clippingImg).EndInit();
             content3.ResumeLayout(false);
             panel8.ResumeLayout(false);
             ((System.ComponentModel.ISupportInitialize)pictureBox2).EndInit();
@@ -850,21 +629,5 @@
         private Label lblPlay;
         private PictureBox pictureBox4;
         private Panel content6;
-        private Label label6;
-        private TableLayoutPanel tableLayoutPanel4;
-        private Panel panel9;
-        private Label balanceDetails;
-        private Label label7;
-        private Panel panel10;
-        private Label levelDetails;
-        private Label label8;
-        private Panel panel11;
-        private Label clippingDetails;
-        private Label label9;
-        private PictureBox balanceImg;
-        private PictureBox levelImg;
-        private PictureBox clippingImg;
-        private Panel panel12;
-        private Button btnRepeat;
     }
 }

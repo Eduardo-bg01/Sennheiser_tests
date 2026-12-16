@@ -20,4 +20,9 @@
 		<EmbeddedResource Include="assets\**\*.*" />
 	</ItemGroup>
 
+  <!-- Tema comun de las apps de la estacion -->
+  <ItemGroup>
+    <Compile Include="..\Shared\StationTheme.cs" Link="StationTheme.cs" />
+  </ItemGroup>
+
 </Project>

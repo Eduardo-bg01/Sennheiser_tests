@@ -39,7 +39,7 @@ namespace MicroTestCloud
         //  MODO BOCINA
         // ══════════════════════════════════════════════════════════════
 
-        private bool _modoBocina = false;           // True = modo bocina (pista de audio), False = voz del operador
+        private bool _modoBocina = true;            // True = modo bocina (pista de audio), False = voz del operador
         private WaveOutEvent _speakerTone;          // Reproductor de la pista de audio en modo bocina
 
         // ══════════════════════════════════════════════════════════════
@@ -62,16 +62,16 @@ namespace MicroTestCloud
         //  PALETA DE COLORES — LIGHT MODE
         // ══════════════════════════════════════════════════════════════
 
-        private readonly Color BgDark = ColorTranslator.FromHtml("#F4F7FC");
-        private readonly Color BgCard = ColorTranslator.FromHtml("#FFFFFF");
-        private readonly Color AccentCyan = ColorTranslator.FromHtml("#0099BB");
-        private readonly Color AccentYellow = ColorTranslator.FromHtml("#D4A000");
-        private readonly Color AccentGreen = ColorTranslator.FromHtml("#00A85A");
-        private readonly Color AccentRed = ColorTranslator.FromHtml("#CC2222");
-        private readonly Color AccentOrange = ColorTranslator.FromHtml("#D46800");
-        private readonly Color TextPrimary = ColorTranslator.FromHtml("#1A2640");
-        private readonly Color TextMuted = ColorTranslator.FromHtml("#5A6F90");
-        private readonly Color BorderColor = ColorTranslator.FromHtml("#C8D4E8");
+        private readonly Color BgDark = StationTheme.Bg;
+        private readonly Color BgCard = StationTheme.Card;
+        private readonly Color AccentCyan = StationTheme.Accent;
+        private readonly Color AccentYellow = StationTheme.Pending;
+        private readonly Color AccentGreen = StationTheme.Success;
+        private readonly Color AccentRed = StationTheme.Danger;
+        private readonly Color AccentOrange = StationTheme.Warning;
+        private readonly Color TextPrimary = StationTheme.TextPrimary;
+        private readonly Color TextMuted = StationTheme.TextMuted;
+        private readonly Color BorderColor = StationTheme.Border;
 
         // ══════════════════════════════════════════════════════════════
         //  CONTROLES DE LA INTERFAZ
@@ -126,30 +126,30 @@ namespace MicroTestCloud
 
             int SW = Screen.PrimaryScreen.Bounds.Width;
             int SH = Screen.PrimaryScreen.Bounds.Height;
-            int titleH = 58;
+            int titleH = StationTheme.HeaderHeight;
             int pad = 20;
 
             // ── Barra de título ────────────────────────────────────────
             var titleBar = new Panel
             {
                 Size = new Size(SW, titleH),
-                BackColor = BgCard
+                BackColor = StationTheme.HeaderBg
             };
 
+            // Franja de acento, igual que el encabezado de las demas apps.
             var dot = new Panel
             {
-                Size = new Size(10, 10),
-                Location = new Point(pad, 21),
+                Size = new Size(6, titleH),
+                Location = new Point(0, 0),
                 BackColor = AccentCyan
             };
-            dot.Region = RoundRegion(10, 10, 5);
 
             var lblAppTitle = new Label
             {
-                Text = "MICROTEST  ·  AUDIO DIAGNOSTICS",
-                Font = new Font("Segoe UI", 13.5f, FontStyle.Bold),
-                ForeColor = AccentCyan,
-                Location = new Point(pad + 20, 15),
+                Text = "Prueba de micrófono",
+                Font = StationTheme.Heading,
+                ForeColor = TextPrimary,
+                Location = new Point(18, (titleH - 30) / 2),
                 AutoSize = true,
                 BackColor = Color.Transparent
             };
@@ -185,7 +185,7 @@ namespace MicroTestCloud
                 TabStop = false
             };
             btnMin.FlatAppearance.BorderSize = 0;
-            btnMin.FlatAppearance.MouseOverBackColor = ColorTranslator.FromHtml("#DDE5F0");
+            btnMin.FlatAppearance.MouseOverBackColor = StationTheme.Border;
             btnMin.Click += (s, e) => this.WindowState = FormWindowState.Minimized;
             btnMin.MouseEnter += (s, e) => btnMin.ForeColor = TextPrimary;
             btnMin.MouseLeave += (s, e) => btnMin.ForeColor = TextMuted;
@@ -274,9 +274,9 @@ namespace MicroTestCloud
                 Font = new Font("Segoe UI", 10f),
                 Location = new Point(12, 32),
                 Size = new Size(leftColW - 24, 24),
-                ForeColor = AccentCyan,
+                ForeColor = TextPrimary,
                 BackColor = Color.Transparent,
-                Checked = true,
+                Checked = false,
                 Cursor = Cursors.Hand
             };
 
@@ -286,9 +286,9 @@ namespace MicroTestCloud
                 Font = new Font("Segoe UI", 10f),
                 Location = new Point(12, 60),
                 Size = new Size(leftColW - 24, 24),
-                ForeColor = TextMuted,
+                ForeColor = AccentCyan,
                 BackColor = Color.Transparent,
-                Checked = false,
+                Checked = true,
                 Cursor = Cursors.Hand
             };
 
@@ -375,7 +375,7 @@ namespace MicroTestCloud
                 Maximum = 100,
                 Value = 0,
                 BarColor = AccentCyan,
-                BgColor = ColorTranslator.FromHtml("#DDE5F0"),
+                BgColor = StationTheme.Border,
                 CornerRadius = 13
             };
 
@@ -439,29 +439,25 @@ namespace MicroTestCloud
             int btnW = (rightColW - pad) / 2;
             int btnH = 56;
 
-            btnStart = MakeButton("INICIAR TEST", rightColX, btnY, btnW, btnH, AccentCyan, BgDark);
+            btnStart = MakeButton("INICIAR TEST", rightColX, btnY, btnW, btnH, StationTheme.ButtonKind.Primary);
             btnStart.Click += BtnStart_Click;
-            btnStart.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
 
-            btnStop = MakeButton("DETENER", rightColX + btnW + pad, btnY, btnW, btnH, AccentRed, BgDark);
+            btnStop = MakeButton("DETENER", rightColX + btnW + pad, btnY, btnW, btnH, StationTheme.ButtonKind.Danger);
             btnStop.Enabled = false;
             btnStop.Click += BtnStop_Click;
-            btnStop.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
 
             this.Controls.AddRange(new Control[] { btnStart, btnStop });
 
             // ── Botones: Reproducir / Parar ────────────────────────────
             int playY = btnY + btnH + pad;
 
-            btnPlayback = MakeButton("REPRODUCIR", rightColX, playY, btnW, btnH, AccentGreen, BgDark);
+            btnPlayback = MakeButton("REPRODUCIR", rightColX, playY, btnW, btnH, StationTheme.ButtonKind.Success);
             btnPlayback.Visible = false;
             btnPlayback.Click += BtnPlayback_Click;
-            btnPlayback.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
 
-            btnStopPlayback = MakeButton("PARAR", rightColX + btnW + pad, playY, btnW, btnH, AccentOrange, BgDark);
+            btnStopPlayback = MakeButton("PARAR", rightColX + btnW + pad, playY, btnW, btnH, StationTheme.ButtonKind.Secondary);
             btnStopPlayback.Visible = false;
             btnStopPlayback.Click += BtnStopPlayback_Click;
-            btnStopPlayback.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
 
             this.Controls.AddRange(new Control[] { btnPlayback, btnStopPlayback });
 
@@ -469,9 +465,8 @@ namespace MicroTestCloud
             int nextMicY = playY + btnH + pad;
 
             var btnNoMicro = MakeButton("EL DISPOSITIVO NO TIENE MICROFONO",
-                rightColX, nextMicY, rightColW, btnH, AccentRed, BgDark);
+                rightColX, nextMicY, rightColW, btnH, StationTheme.ButtonKind.Secondary);
 
-            btnNoMicro.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
             btnNoMicro.Click += (s, e) => 
             {
                 _testResult = "N/A";
@@ -629,32 +624,17 @@ namespace MicroTestCloud
             }
         }
 
-        private Button MakeButton(string text, int x, int y, int w, int h, Color accent, Color bg)
+        private static Button MakeButton(string text, int x, int y, int w, int h, StationTheme.ButtonKind kind)
         {
             var btn = new Button
             {
                 Text = text,
-                Font = new Font("Segoe UI", 11f, FontStyle.Bold),
                 Location = new Point(x, y),
                 Size = new Size(w, h),
-                BackColor = BgCard,
-                ForeColor = accent,
-                FlatStyle = FlatStyle.Flat,
-                Cursor = Cursors.Hand,
                 TabStop = false
             };
-            btn.FlatAppearance.BorderColor = accent;
-            btn.FlatAppearance.BorderSize = 1;
-            btn.FlatAppearance.MouseOverBackColor = Color.FromArgb(30, accent);
-            btn.FlatAppearance.MouseDownBackColor = Color.FromArgb(60, accent);
+            StationTheme.StyleButton(btn, kind);
             return btn;
-        }
-
-        private Region RoundRegion(int w, int h, int r)
-        {
-            var path = new GraphicsPath();
-            path.AddEllipse(0, 0, w, h);
-            return new Region(path);
         }
 
         private void PanelIndicator_Paint(object sender, PaintEventArgs e)
@@ -678,7 +658,7 @@ namespace MicroTestCloud
 
             e.Graphics.FillRectangle(new SolidBrush(
                 (e.State & DrawItemState.Selected) != 0
-                    ? ColorTranslator.FromHtml("#D0DFF5")
+                    ? StationTheme.Selected
                     : Color.White),
                 e.Bounds);
 
@@ -825,12 +805,12 @@ namespace MicroTestCloud
                     }
                     else
                     {
-                        SetStatus($"⚠ No se encontró el archivo:\n{rutaAudio}", Color.Red);
+                        SetStatus($"⚠ No se encontró el archivo:\n{rutaAudio}", AccentRed);
                     }
                 }
                 catch (Exception ex)
                 {
-                    SetStatus($"❌ Error al reproducir audio:\n{ex.Message}", Color.Red);
+                    SetStatus($"❌ Error al reproducir audio:\n{ex.Message}", AccentRed);
                 }
             }
 
@@ -1175,8 +1155,8 @@ namespace MicroTestCloud
     public class CustomProgressBar : Control
     {
         private int _minimum = 0, _maximum = 100, _value = 0;
-        private Color _barColor = ColorTranslator.FromHtml("#00D4FF");
-        private Color _bgColor = ColorTranslator.FromHtml("#DDE5F0");
+        private Color _barColor = StationTheme.Accent;
+        private Color _bgColor = StationTheme.Border;
         private int _cornerRadius = 11;
 
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -1281,14 +1261,13 @@ public class FormResultado : Form
     private bool _reportGenerated = false;
 
     // ── Paleta ────────────────────────────────────────────────────────
-    private readonly Color BgCard = ColorTranslator.FromHtml("#FFFFFF");
-    private readonly Color AccentCyan = ColorTranslator.FromHtml("#0099BB");
-    private readonly Color AccentGreen = ColorTranslator.FromHtml("#00A85A");
-    private readonly Color AccentRed = ColorTranslator.FromHtml("#CC2222");
-    private readonly Color AccentBlack = ColorTranslator.FromHtml("#1A1A1A");
-    private readonly Color TextPrimary = ColorTranslator.FromHtml("#1A2640");
-    private readonly Color TextMuted = ColorTranslator.FromHtml("#5A6F90");
-    private readonly Color BorderColor = ColorTranslator.FromHtml("#F0F2F5");
+    private readonly Color BgCard = StationTheme.Card;
+    private readonly Color AccentCyan = StationTheme.Accent;
+    private readonly Color AccentGreen = StationTheme.Success;
+    private readonly Color AccentRed = StationTheme.Danger;
+    private readonly Color TextPrimary = StationTheme.TextPrimary;
+    private readonly Color TextMuted = StationTheme.TextMuted;
+    private readonly Color BorderColor = StationTheme.Border;
 
     // ── Botones ───────────────────────────────────────────────────────
     private Button _btnPaso;
@@ -1322,7 +1301,7 @@ public class FormResultado : Form
         this.Text = "Resultado del Test";
         this.FormBorderStyle = FormBorderStyle.None;
         this.StartPosition = FormStartPosition.CenterParent;
-        this.Size = new Size(620, 280);
+        this.Size = new Size(620, 200);
         this.BackColor = BgCard;
         this.DoubleBuffered = true;
 
@@ -1340,16 +1319,17 @@ public class FormResultado : Form
         // ── Barra de título ────────────────────────────────────────────
         var titleBar = new Panel
         {
-            Size = new Size(this.Width, 46),
+            Size = new Size(this.Width, 56),
             Location = new Point(0, 0),
-            BackColor = ColorTranslator.FromHtml("#0099BB")
+            BackColor = StationTheme.HeaderBg
         };
+        titleBar.Controls.Add(new Panel { Dock = DockStyle.Left, Width = 6, BackColor = StationTheme.Accent });
 
         var lblTitle = new Label
         {
-            Text = "📋  RESULTADO DEL TEST",
-            Font = new Font("Consolas", 10f, FontStyle.Bold),
-            ForeColor = AccentBlack,
+            Text = "Resultado de la prueba de micrófono",
+            Font = StationTheme.Heading,
+            ForeColor = TextPrimary,
             Location = new Point(pad, 13),
             AutoSize = true,
             BackColor = Color.Transparent
@@ -1359,8 +1339,8 @@ public class FormResultado : Form
         {
             Text = "✕",
             Font = new Font("Segoe UI", 10),
-            Size = new Size(46, 46),
-            Location = new Point(this.Width - 46, 0),
+            Size = new Size(56, 56),
+            Location = new Point(this.Width - 56, 0),
             FlatStyle = FlatStyle.Flat,
             BackColor = Color.Transparent,
             ForeColor = TextMuted,
@@ -1388,23 +1368,21 @@ public class FormResultado : Form
         var lblQuestion = new Label
         {
             Text = "¿Cuál es el resultado de la prueba?",
-            Location = new Point(pad, 70),
-            Size = new Size(560, 24),
-            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            Location = new Point(pad, 72),
+            Size = new Size(560, 28),
+            Font = StationTheme.BodyBold,
             ForeColor = TextMuted,
             BackColor = Color.Transparent
         };
         this.Controls.Add(lblQuestion);
 
         // ── Botones PASS / FAIL ────────────────────────────────────────
-        _btnPaso = MakeBtn("✓  PASS", pad, 104, 170, 48, AccentGreen);
-        _btnFallo = MakeBtn("✗  FAIL", pad + 190, 104, 170, 48, AccentRed);
+        _btnPaso = MakeBtn("✔  PASS", pad, 112, 190, StationTheme.ButtonKind.Success);
+        _btnFallo = MakeBtn("✖  FAIL", pad + 206, 112, 190, StationTheme.ButtonKind.Danger);
 
         _btnPaso.Click += (s, e) =>
         {
             TestResult = "PASS";
-            _btnPaso.BackColor = Color.FromArgb(60, AccentGreen);
-            _btnFallo.BackColor = BgCard;
             // Auto-save and close immediately
             SaveReport();
             DialogResult = DialogResult.OK;
@@ -1414,8 +1392,6 @@ public class FormResultado : Form
         _btnFallo.Click += (s, e) =>
         {
             TestResult = "FAIL";
-            _btnFallo.BackColor = Color.FromArgb(60, AccentRed);
-            _btnPaso.BackColor = BgCard;
             // Auto-save and close immediately
             SaveReport();
             DialogResult = DialogResult.OK;
@@ -1425,7 +1401,7 @@ public class FormResultado : Form
         this.Controls.AddRange(new Control[] { _btnPaso, _btnFallo });
 
         // ── Botón Cancelar ───────────────────────────────────────────
-        _btnCancelar = MakeBtn("✖  Cancelar", pad + 340, 178, 180, 50, AccentRed);
+        _btnCancelar = MakeBtn("Cancelar", this.Width - pad - 160, 112, 160, StationTheme.ButtonKind.Secondary);
         _btnCancelar.Click += (s, e) =>
         {
             TestResult = "No definido";
@@ -1445,24 +1421,16 @@ public class FormResultado : Form
     //  HELPER DE BOTÓN
     // ══════════════════════════════════════════════════════════════════
 
-    private Button MakeBtn(string text, int x, int y, int w, int h, Color accent)
+    private static Button MakeBtn(string text, int x, int y, int w, StationTheme.ButtonKind kind)
     {
         var btn = new Button
         {
             Text = text,
-            Font = new Font("Consolas", 10f, FontStyle.Bold),
             Location = new Point(x, y),
-            Size = new Size(w, h),
-            BackColor = BgCard,
-            ForeColor = accent,
-            FlatStyle = FlatStyle.Flat,
-            Cursor = Cursors.Hand,
+            Size = new Size(w, StationTheme.ButtonHeight),
             TabStop = false
         };
-        btn.FlatAppearance.BorderColor = accent;
-        btn.FlatAppearance.BorderSize = 1;
-        btn.FlatAppearance.MouseOverBackColor = Color.FromArgb(30, accent);
-        btn.FlatAppearance.MouseDownBackColor = Color.FromArgb(60, accent);
+        StationTheme.StyleButton(btn, kind);
         return btn;
     }
 

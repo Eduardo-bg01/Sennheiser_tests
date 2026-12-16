@@ -1,4 +1,4 @@
-using NAudio.CoreAudioApi;
+﻿using NAudio.CoreAudioApi;
 using NAudio.Wave;
 using System.Diagnostics;
 using System.Text;
@@ -8,15 +8,12 @@ namespace HeadPhoneTest2
 {
     public partial class Form1 : Form
     {
-        private static readonly Color BgApp = ColorTranslator.FromHtml("#F4F7FC");
-        private static readonly Color BgCard = ColorTranslator.FromHtml("#FFFFFF");
-        private static readonly Color Border = ColorTranslator.FromHtml("#D7E1F0");
-        private static readonly Color Accent = ColorTranslator.FromHtml("#0099BB");
-        private static readonly Color AccentMuted = ColorTranslator.FromHtml("#EAF1FA");
-        private static readonly Color Success = ColorTranslator.FromHtml("#00A85A");
-        private static readonly Color Danger = ColorTranslator.FromHtml("#CC2222");
-        private static readonly Color TextPrimary = ColorTranslator.FromHtml("#1A2640");
-        private static readonly Color TextMuted = ColorTranslator.FromHtml("#5A6F90");
+        private static readonly Color BgApp = StationTheme.Bg;
+        private static readonly Color BgCard = StationTheme.Card;
+        private static readonly Color Success = StationTheme.Success;
+        private static readonly Color Danger = StationTheme.Danger;
+        private static readonly Color TextPrimary = StationTheme.TextPrimary;
+        private static readonly Color TextMuted = StationTheme.TextMuted;
 
         public int inputIndex;
         public int outputIndex;
@@ -40,7 +37,8 @@ namespace HeadPhoneTest2
 
         private System.Windows.Forms.Timer timer;
         private int seconds = 5;
-        private int seconds2 = 40;
+        private int seconds2;
+        private static readonly TimeSpan SweepLeadIn = TimeSpan.FromSeconds(5);
         private int currentTimer = 1;
 
         WaveOutEvent outputDevice = new WaveOutEvent();
@@ -60,7 +58,7 @@ namespace HeadPhoneTest2
         public bool? signal_present;
         public string signal_reason;
 
-        private Label signalWarnLabel;
+        private readonly ResultsView resultsView = new() { Dock = DockStyle.Fill };
 
         // Volume no aplica a ningun HD ni IE (solo balance y clipping). Mismo
         // criterio que getFinalResults.py: un prefijo no puede desincronizarse
@@ -71,29 +69,11 @@ namespace HeadPhoneTest2
         {
             InitializeComponent();
             ApplyCohesiveTheme();
-            // Despues del theming: ApplyThemeToControlTree repinta los labels.
-            CreateSignalWarningLabel();
+            // Despues del theming: ApplyThemeToControlTree no debe repintar la vista de resultados.
+            content6.Controls.Add(resultsView);
+            resultsView.RepeatRequested += (_, _) => Reset();
+            StationTheme.AddHeader(this, "Prueba de nivel (E.A.R.S.)");
             Resize += (_, _) => ApplyProfessionalLayout();
-        }
-
-        private void CreateSignalWarningLabel()
-        {
-            signalWarnLabel = new Label
-            {
-                Dock = DockStyle.Top,
-                Height = 90,
-                ForeColor = Danger,
-                BackColor = Color.FromArgb(255, 235, 235),
-                Font = new Font("Segoe UI", 11F, FontStyle.Bold),
-                TextAlign = ContentAlignment.MiddleCenter,
-                Visible = false,
-                AutoSize = false,
-            };
-            signalWarnLabel.Text = "Parece que no se está detectando suficiente audio.\r\n" +
-                "Asegúrese de que los audífonos estén reproduciendo sonido.";
-            content6.Controls.Add(signalWarnLabel);
-            // Queda entre el titulo y los paneles de resultado.
-            content6.Controls.SetChildIndex(signalWarnLabel, 2);
         }
 
         private void btnCancel_Click(object sender, EventArgs e)
@@ -185,7 +165,6 @@ namespace HeadPhoneTest2
             pictureBox1.Visible = false;
             ApplyProfessionalLayout();
             hideVolume = IsHdIeModel();
-            ApplyVolumeVisibility();
         }
 
         // Misma regla que run.bat y getFinalResults.py: (HD|IE) seguido de un digito.
@@ -198,16 +177,6 @@ namespace HeadPhoneTest2
         }
 
         private double BalanceLimitDb => hideVolume ? BalanceDbHdIe : BalanceDbOther;
-
-        private void ApplyVolumeVisibility()
-        {
-            // ponytail: show volume values for all models (HD/IE neutral, no ✔/✖)
-            panel10.Visible = true;
-            levelImg.Visible = !hideVolume;
-            tableLayoutPanel4.ColumnStyles[0].Width = hideVolume ? 50f : 33f;
-            tableLayoutPanel4.ColumnStyles[1].Width = hideVolume ? 0f : 33f;
-            tableLayoutPanel4.ColumnStyles[2].Width = hideVolume ? 50f : 34f;
-        }
 
         private void btnNext_Click(object sender, EventArgs e)
         {
@@ -230,9 +199,7 @@ namespace HeadPhoneTest2
                 catch { }
                 content1.Visible = false;
 
-                btnNext.BackColor = Color.FromArgb(80, SystemColors.InactiveCaption);
                 btnNext.Enabled = false;
-                btnCancel.BackColor = Color.FromArgb(80, SystemColors.InactiveCaption);
                 btnCancel.Enabled = false;
 
                 EnsureTimer();
@@ -248,7 +215,6 @@ namespace HeadPhoneTest2
                 }
 
                 currentTimer = 2;
-                seconds2 = 40;
 
                 outputDevice.PlaybackStopped -= stopActions;
                 outputDevice.PlaybackStopped += stopActions;
@@ -293,8 +259,6 @@ namespace HeadPhoneTest2
                     timer.Stop();
                     btnFail.Enabled = true;
                     btnPass.Enabled = true;
-                    btnFail.BackColor = Danger;
-                    btnPass.BackColor = Success;
                     lblCountdown.Text = "Escucha el audio de forma clara y sin distorsion?";
                 }
             }
@@ -304,8 +268,9 @@ namespace HeadPhoneTest2
                 lblPlay.Text = "Realizando prueba de audio\r\nNO RETIRE NI DESCONECTE LOS AUDIFONOS (" + seconds2 + ")";
                 if (seconds2 <= 0)
                 {
+                    // Fin del audio: stopActions analiza y muestra los resultados.
                     timer.Stop();
-                    activateButtons();
+                    lblPlay.Text = "Analizando la grabación…";
                 }
             }
         }
@@ -325,9 +290,7 @@ namespace HeadPhoneTest2
 
         private void activateButtons()
         {
-            btnNext.BackColor = Accent;
             btnNext.Enabled = true;
-            btnCancel.BackColor = Color.FromArgb(232, 238, 248);
             btnCancel.Enabled = true;
         }
 
@@ -385,10 +348,11 @@ namespace HeadPhoneTest2
                     ? new Mp3FileReader(audioPath)
                     : new AudioFileReader(audioPath);
 
-                if (Environment.GetEnvironmentVariable("QUICK_AUDIO") == "1")
-                {
-                    seconds2 = (int)Math.Ceiling(audioFile.TotalTime.TotalSeconds) + 1;
-                }
+                // audioSweep.mp3 empieza con 5 s de silencio digital: se salta y la prueba
+                // dura ~31 s con el barrido completo.
+                if (audioTitle.StartsWith("audioSweep", StringComparison.OrdinalIgnoreCase) && audioFile.TotalTime > SweepLeadIn)
+                    audioFile.CurrentTime = SweepLeadIn;
+                seconds2 = (int)Math.Ceiling((audioFile.TotalTime - audioFile.CurrentTime).TotalSeconds) + 1;
 
                 outputDevice.Volume = 1.0f;
                 outputDevice.Init(audioFile);
@@ -531,57 +495,12 @@ namespace HeadPhoneTest2
 
                 this.Invoke(() =>
                 {
-                    ApplyVolumeVisibility();
-                    levelDetails.Text = "I: " + Math.Round(level_left, 2) + " db | D: " + Math.Round(level_right, 2) + " db";
-                    balanceDetails.Text = "Diferencia: " + Math.Round(level_diff, 2) + " db";
-                    clippingDetails.Text = "Peak: " + Math.Round(peak, 2) + " db";
+                    timer?.Stop();
+                    resultsView.ShowResults(BalanceCard(), hideVolume ? null : VolumeCard(), ClippingCard(), NoSignalWarning());
                     content5.Visible = false;
                     content6.Visible = true;
-
-                    btnRepeat.Left = (panel12.Width - btnRepeat.Width) / 2;
-                    btnRepeat.Top = (panel12.Height - btnRepeat.Height) / 2;
-
-                    bool balancePass = level_diff < BalanceLimitDb;
-                    balanceImg.Image = balancePass ? Properties.Resources.check : Properties.Resources.x;
-                    balanceDetails.ForeColor = balancePass ? TextPrimary : Danger;
-                    if (!balancePass)
-                    {
-                        balanceDetails.Text += "\n" + (level_left > level_right ? "IZQUIERDO" : "DERECHO") + " más fuerte";
-                    }
-
-                    // Volumen solo muestra los niveles I/D, sin ✔/✖, en todos los modelos: la
-                    // diferencia entre ellos la juzga Balance (getFinalResults.py guarda volume N/A).
-                    levelImg.Image = null;
-                    levelDetails.ForeColor = TextPrimary;
-
-                    if (IgnoreClipping)
-                    {
-                        // OBA: el pico se muestra sin ✔/✖, como el volumen en HD/IE.
-                        clippingImg.Image = null;
-                        clippingDetails.ForeColor = TextPrimary;
-                    }
-                    else
-                    {
-                        bool clippingPass = peak < ClipPeakDbfs;
-                        clippingImg.Image = clippingPass ? Properties.Resources.check : Properties.Resources.x;
-                        clippingDetails.ForeColor = clippingPass ? TextPrimary : Danger;
-                        if (!clippingPass)
-                        {
-                            clippingDetails.Text += "\nVolumen excesivo (clipping)";
-                        }
-                    }
-
-                    FitToText(balanceDetails);
-                    FitToText(levelDetails);
-                    FitToText(clippingDetails);
-
-                    // Solo queda visible si el operador registró la falla por falta de audio.
-                    signalWarnLabel.Visible = signal_present != true;
-                    if (signalWarnLabel.Visible)
-                    {
-                        string baseMsg = "No se detectó audio del audífono: registrado como FALLA.";
-                        signalWarnLabel.Text = string.IsNullOrWhiteSpace(signal_reason) ? baseMsg : baseMsg + "\r\nMotivo: " + signal_reason;
-                    }
+                    // Siguiente se habilita con los resultados en pantalla, no con el temporizador.
+                    activateButtons();
                 });
             }
             catch (Exception ex)
@@ -602,13 +521,38 @@ namespace HeadPhoneTest2
             });
         }
 
-        // Alto segun el texto: con 64 px fijos un aviso de dos lineas quedaba cortado.
-        // La imagen ✔/✖ de arriba (Dock Fill) se encoge para dejarle lugar.
-        private static void FitToText(Label label)
+        // Tarjetas de resultados. Las reglas son las de getFinalResults.py; ResultsView solo las muestra.
+        private CardData BalanceCard()
         {
-            Size needed = TextRenderer.MeasureText(label.Text, label.Font,
-                new Size(label.Width, int.MaxValue), TextFormatFlags.WordBreak);
-            label.Height = Math.Max(64, needed.Height + 8);
+            string limit = $"Límite: menor a {BalanceLimitDb:0.0} dB";
+            return level_diff < BalanceLimitDb
+                ? new CardData($"{level_diff:0.00} dB", Verdict.Pass, limit)
+                : new CardData($"{level_diff:0.00} dB", Verdict.Fail,
+                    (level_left > level_right ? "IZQUIERDO" : "DERECHO") + " más fuerte\n" + limit);
+        }
+
+        // Volumen solo muestra los niveles I/D, sin ✔/✖: la diferencia entre ellos la juzga
+        // Balance (getFinalResults.py guarda volume N/A).
+        private CardData VolumeCard() =>
+            new($"I {level_left:0.00} · D {level_right:0.00} dB", Verdict.Info, "La diferencia I/D la evalúa Balance");
+
+        private CardData ClippingCard()
+        {
+            string value = $"Pico {peak:0.00} dB";
+            if (IgnoreClipping)
+                return new CardData(value, Verdict.Info, "Estación OBA: no se evalúa");
+            return peak < ClipPeakDbfs
+                ? new CardData(value, Verdict.Pass, null)
+                : new CardData(value, Verdict.Fail, "Volumen excesivo (clipping)");
+        }
+
+        // Solo hay aviso si el operador registró la falla por falta de audio.
+        private string? NoSignalWarning()
+        {
+            if (signal_present == true)
+                return null;
+            string baseMsg = "No se detectó audio del audífono: registrado como FALLA.";
+            return string.IsNullOrWhiteSpace(signal_reason) ? baseMsg : baseMsg + "\r\nMotivo: " + signal_reason;
         }
 
         private static string DeadChannels(double left, double right)
@@ -705,79 +649,46 @@ namespace HeadPhoneTest2
             signal_reason = result.signal_reason;
         }
 
-        private void btnRepeat_Click(object sender, EventArgs e)
+        void Reset()
         {
-            Reset();
-        }
+            // estado del flujo
+            step = 0;
+            hearing_pass = false;
+            currentTimer = 1;
+            seconds = 5;
+            timer?.Stop();
 
-            void Reset()
-            {
-                // estado del flujo
-                step = 0;
-                hearing_pass = false;
-                currentTimer = 1;
+            // detener audio y grabación por seguridad
+            stopAudio();
+            try { stopRecording(); } catch { }
 
-                // timers
-                seconds = 5;
-                seconds2 = 40;
+            content1.Visible = true;
+            content2.Visible = false;
+            content3.Visible = false;
+            content4.Visible = false;
+            content5.Visible = false;
+            content6.Visible = false;
 
-                if (timer != null)
-                {
-                    timer.Stop();
-                }
+            // StationTheme.StyleButton pinta cada boton segun Enabled.
+            btnNext.Enabled = true;
+            btnCancel.Enabled = true;
+            btnFail.Enabled = false;
+            btnPass.Enabled = false;
 
-                // detener audio y grabaci�n por seguridad
-                stopAudio();
-                try { stopRecording(); } catch { }
-
-                // visibilidad de contenidos
-                content1.Visible = true;
-                content2.Visible = false;
-                content3.Visible = false;
-                content4.Visible = false;
-                content5.Visible = false;
-                content6.Visible = false;
-
-                // botones
-                btnNext.Enabled = true;
-                btnCancel.Enabled = true;
-                btnFail.Enabled = false;
-                btnPass.Enabled = false;
-
-                btnNext.BackColor = Accent;
-                btnCancel.BackColor = Color.FromArgb(232, 238, 248);
-                btnFail.BackColor = Color.FromArgb(130, Danger);
-                btnPass.BackColor = Color.FromArgb(130, Success);
-
-                // labels
-                lblStatus.Text = "";
-                lblCountdown.Text = "";
-                lblPlay.Text = "";
-
-                // im�genes de resultados
-                balanceImg.Image = null;
-                levelImg.Image = null;
-                clippingImg.Image = null;
-
-                // aviso de presencia de senal
-                signalWarnLabel.Visible = false;
-
-                // notas de fallo
-                balanceDetails.ForeColor = TextPrimary;
-                levelDetails.ForeColor = TextPrimary;
-                clippingDetails.ForeColor = TextPrimary;
-                ApplyVolumeVisibility();
-
+            lblStatus.Text = "";
+            lblCountdown.Text = "";
+            lblPlay.Text = "";
         }
 
         private void ApplyCohesiveTheme()
         {
             BackColor = BgApp;
             MinimumSize = new Size(1120, 740);
-            Font = new Font("Segoe UI", 10F, FontStyle.Regular);
+            Font = StationTheme.Body;
             tableLayoutPanel1.BackColor = BgApp;
             tableLayoutPanel1.Padding = new Padding(24, 18, 24, 18);
-            tableLayoutPanel1.RowStyles[0] = new RowStyle(SizeType.Absolute, 36F);
+            // La fila 0 quedaba vacia: el titulo ahora va en el encabezado comun.
+            tableLayoutPanel1.RowStyles[0] = new RowStyle(SizeType.Absolute, 0F);
             tableLayoutPanel1.RowStyles[1] = new RowStyle(SizeType.Percent, 100F);
             tableLayoutPanel1.RowStyles[2] = new RowStyle(SizeType.Absolute, 96F);
 
@@ -787,40 +698,34 @@ namespace HeadPhoneTest2
             buttonContainer.Padding = new Padding(0);
 
             ApplyThemeToControlTree(this);
-            StylePrimaryButton(btnNext, "Siguiente", Accent, Color.White);
-            StyleSecondaryButton(btnCancel, "Cancelar");
-            StylePrimaryButton(btnPass, "Si", Success, Color.White);
-            StylePrimaryButton(btnFail, "No", Danger, Color.White);
-            StylePrimaryButton(btnRepeat, "Repetir pruebas", Accent, Color.White);
+            btnNext.Text = "Siguiente";
+            btnCancel.Text = "Cancelar";
+            btnPass.Text = "Sí";
+            btnFail.Text = "No";
+            StationTheme.StyleButton(btnNext, StationTheme.ButtonKind.Primary);
+            StationTheme.StyleButton(btnCancel, StationTheme.ButtonKind.Secondary);
+            StationTheme.StyleButton(btnPass, StationTheme.ButtonKind.Success);
+            StationTheme.StyleButton(btnFail, StationTheme.ButtonKind.Danger);
 
-            comboBoxIn.BackColor = Color.White;
-            comboBoxOut.BackColor = Color.White;
-            comboBoxIn.ForeColor = TextPrimary;
-            comboBoxOut.ForeColor = TextPrimary;
-            comboBoxIn.FlatStyle = FlatStyle.Flat;
-            comboBoxOut.FlatStyle = FlatStyle.Flat;
-            comboBoxIn.DropDownStyle = ComboBoxStyle.DropDownList;
-            comboBoxOut.DropDownStyle = ComboBoxStyle.DropDownList;
-            comboBoxIn.Font = new Font("Segoe UI", 15F, FontStyle.Regular);
-            comboBoxOut.Font = new Font("Segoe UI", 15F, FontStyle.Regular);
-            comboBoxIn.Height = 48;
-            comboBoxOut.Height = 48;
+            foreach (var combo in new[] { comboBoxIn, comboBoxOut })
+            {
+                combo.BackColor = StationTheme.Card;
+                combo.ForeColor = TextPrimary;
+                combo.FlatStyle = FlatStyle.Flat;
+                combo.DropDownStyle = ComboBoxStyle.DropDownList;
+                combo.Font = StationTheme.Input;
+            }
 
             lblStatus.ForeColor = TextMuted;
             lblCountdown.ForeColor = TextPrimary;
             lblPlay.ForeColor = TextPrimary;
-            StyleHeadline(label1);
-            StyleHeadline(label4);
-            StyleHeadline(label5);
-            StyleHeadline(label6);
-            lblCountdown.Font = new Font("Segoe UI", 20F, FontStyle.Bold);
-            lblPlay.Font = new Font("Segoe UI", 17F, FontStyle.Bold);
-            label7.Font = new Font("Segoe UI", 18F, FontStyle.Bold);
-            label8.Font = new Font("Segoe UI", 18F, FontStyle.Bold);
-            label9.Font = new Font("Segoe UI", 18F, FontStyle.Bold);
-            balanceDetails.Font = new Font("Segoe UI", 16F, FontStyle.Regular);
-            levelDetails.Font = new Font("Segoe UI", 16F, FontStyle.Regular);
-            clippingDetails.Font = new Font("Segoe UI", 16F, FontStyle.Regular);
+            foreach (var headline in new[] { label1, label4, label5 })
+            {
+                headline.ForeColor = TextPrimary;
+                headline.Font = StationTheme.Title;
+            }
+            lblCountdown.Font = StationTheme.Title;
+            lblPlay.Font = StationTheme.Heading;
             ApplyProfessionalLayout();
         }
 
@@ -854,44 +759,6 @@ namespace HeadPhoneTest2
                 }
             }
         }
-
-        private static void StyleButton(Button button, Color bgColor, Color foreColor)
-        {
-            button.BackColor = bgColor;
-            button.ForeColor = foreColor;
-            button.FlatStyle = FlatStyle.Flat;
-            button.FlatAppearance.BorderSize = 0;
-            button.Font = new Font("Segoe UI", 16F, FontStyle.Bold);
-            button.Height = 56;
-            button.Margin = new Padding(8);
-        }
-
-        private static void StylePrimaryButton(Button button, string text, Color bgColor, Color foreColor)
-        {
-            button.Text = text;
-            StyleButton(button, bgColor, foreColor);
-        }
-
-        private static void StyleSecondaryButton(Button button, string text)
-        {
-            button.Text = text;
-            button.BackColor = AccentMuted;
-            button.ForeColor = TextPrimary;
-            button.FlatStyle = FlatStyle.Flat;
-            button.FlatAppearance.BorderSize = 1;
-            button.FlatAppearance.BorderColor = Border;
-            button.Font = new Font("Segoe UI", 16F, FontStyle.Bold);
-            button.Height = 56;
-            button.Margin = new Padding(8);
-        }
-
-        private static void StyleHeadline(Label label)
-        {
-            label.ForeColor = TextPrimary;
-            label.Font = new Font("Segoe UI", 20F, FontStyle.Bold);
-        }
-
-
 
         private void ApplyProfessionalLayout()
         {

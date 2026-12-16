@@ -54,15 +54,13 @@ namespace BluetoothHeadphoneTest
 
             AppCommandRouter.Unregister();
             AppCommandRouter.Register(form.Handle);
-            ShowTest(0);
+            ShowTest(1);
             return true;
         }
 
         private static List<Func<TestPanel>> BuildSteps(DeviceProfile profile)
         {
             var steps = new List<Func<TestPanel>>();
-
-            steps.Add(() => new HeadphonesOnPanel());
 
             if (profile.HasBluetooth)
                 steps.Add(() => new BluetoothConnectionPanel());
@@ -87,6 +85,7 @@ namespace BluetoothHeadphoneTest
             return steps;
         }
 
+        // Pasos 1..N, igual que Session.RecordForStep: no hay paso de preparacion.
         public void ShowTest(int index)
         {
             form.Session.CurrentTestIndex = index;
@@ -95,15 +94,14 @@ namespace BluetoothHeadphoneTest
             currentPanel?.Dispose();
             form.panelTestArea.Controls.Clear();
 
-            if (index >= _steps.Count)
+            if (index > _steps.Count)
             {
                 ShowSummary();
                 return;
             }
 
-            var panel = _steps[index]();
-            if (index > 0)
-                panel.SetTestNumber(index, _steps.Count - 1);
+            var panel = _steps[index - 1]();
+            panel.SetTestNumber(index, _steps.Count);
 
             panel.TestCompleted += (passed) => OnTestAutoCompleted(index, passed);
 
@@ -114,22 +112,16 @@ namespace BluetoothHeadphoneTest
             form.BtnPass.Visible = false;
             form.BtnFail.Visible = false;
 
-            if (index == 0)
-                form.LabelStatus.Text = "Preparación — coloque los audífonos";
-            else
-                form.LabelStatus.Text = $"Prueba activa: {form.Session.RecordForStep(index).Name}";
+            form.LabelStatus.Text = $"Prueba activa: {form.Session.RecordForStep(index).Name}";
         }
 
         private void OnTestAutoCompleted(int idx, bool passed)
         {
             if (idx != form.Session.CurrentTestIndex) return;
 
-            if (idx != 0)
-            {
-                var rec = form.Session.RecordForStep(idx);
-                rec.Result = passed ? TestResult.Pass : TestResult.Fail;
-                rec.Timestamp = DateTime.Now;
-            }
+            var rec = form.Session.RecordForStep(idx);
+            rec.Result = passed ? TestResult.Pass : TestResult.Fail;
+            rec.Timestamp = DateTime.Now;
 
             form.LabelStatus.Text = passed ? "✔ Aprobado — continuando..." : "✘ Fallido — continuando...";
 

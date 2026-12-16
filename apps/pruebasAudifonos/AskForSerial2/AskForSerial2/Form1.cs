@@ -62,20 +62,20 @@ namespace AskForSerial2
 
         private void ApplyCohesiveTheme()
         {
-            UIHelper.StyleFormBackground(this);
-            BackColor = SharedTheme.BgApp;
+            BackColor = StationTheme.Bg;
             MinimumSize = new Size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT);
-            Font = new Font("Segoe UI", 10F, FontStyle.Regular);
-            
-            tableLayoutPanel1.BackColor = SharedTheme.BgApp;
+            Font = StationTheme.Body;
+            StationTheme.AddHeader(this, "Número de serie");
+
+            tableLayoutPanel1.BackColor = StationTheme.Bg;
             tableLayoutPanel1.Padding = new Padding(28, 20, 28, 20);
-            tableLayoutPanel1.RowStyles[0] = new RowStyle(SizeType.Absolute, 40F);
+            // La fila 0 quedaba vacia: el titulo va en el encabezado comun.
+            tableLayoutPanel1.RowStyles[0] = new RowStyle(SizeType.Absolute, 0F);
             tableLayoutPanel1.RowStyles[1] = new RowStyle(SizeType.Percent, 100F);
             tableLayoutPanel1.RowStyles[2] = new RowStyle(SizeType.Absolute, 96F);
 
-            panel1.BackColor = SharedTheme.BgCard;
+            StationTheme.MakeCard(panel1);
             panel1.Padding = new Padding(40, 24, 40, 24);
-            panel1.Paint += PaintCardBorder;
             panel1.Resize += (_, _) => ApplyProfessionalLayout();
 
             container.BackColor = Color.Transparent;
@@ -83,30 +83,24 @@ namespace AskForSerial2
             container.Width = Math.Min(panel1.Width - 80, CONTENT_WIDTH);
             container.Height = 220;
 
-            label1.ForeColor = SharedTheme.TextPrimary;
-            label1.Font = new Font("Segoe UI", 22F, FontStyle.Bold);
-            label1.Text = "Ingrese el numero de serie del producto";
+            label1.ForeColor = StationTheme.TextPrimary;
+            label1.Font = StationTheme.Title;
+            label1.Text = "Ingrese el número de serie del producto";
 
             textBox1.BorderStyle = BorderStyle.FixedSingle;
-            textBox1.BackColor = Color.White;
-            textBox1.ForeColor = SharedTheme.TextPrimary;
-            textBox1.Font = new Font("Segoe UI", 18F, FontStyle.Regular);
+            textBox1.BackColor = StationTheme.Card;
+            textBox1.ForeColor = StationTheme.TextPrimary;
+            textBox1.Font = new Font(StationTheme.FontFamily, 20F, FontStyle.Regular);
 
-            tableLayoutPanel2.BackColor = SharedTheme.BgApp;
-            panel2.BackColor = SharedTheme.BgApp;
-            panel3.BackColor = SharedTheme.BgApp;
+            tableLayoutPanel2.BackColor = StationTheme.Bg;
+            panel2.BackColor = StationTheme.Bg;
+            panel3.BackColor = StationTheme.Bg;
 
-            UIHelper.StylePrimaryButton(button1);
-            UIHelper.StyleSecondaryButton(btnCancel);
             button1.Text = "Siguiente";
             btnCancel.Text = "Cancelar";
-            button1.Height = 56;
-            btnCancel.Height = 56;
-            button1.Margin = new Padding(8);
-            btnCancel.Margin = new Padding(8);
-            button1.Font = new Font("Segoe UI", 16F, FontStyle.Bold);
-            btnCancel.Font = new Font("Segoe UI", 16F, FontStyle.Bold);
-            
+            StationTheme.StyleButton(button1, StationTheme.ButtonKind.Primary);
+            StationTheme.StyleButton(btnCancel, StationTheme.ButtonKind.Secondary);
+
             ApplyProfessionalLayout();
         }
 
@@ -130,12 +124,6 @@ namespace AskForSerial2
             panel3.Padding = new Padding(12, 16, 12, 16);
             btnCancel.Dock = DockStyle.Fill;
             button1.Dock = DockStyle.Fill;
-        }
-
-        private void PaintCardBorder(object? sender, PaintEventArgs e)
-        {
-            using var pen = new Pen(SharedTheme.Border, 1f);
-            e.Graphics.DrawRectangle(pen, 0, 0, panel1.Width - 1, panel1.Height - 1);
         }
     }
 }

@@ -8,10 +8,14 @@ namespace BluetoothHeadphoneTest
     {
         public event Action<BluetoothDeviceInfo> OnRestart;
 
+        // Todo aprobado: se cierra solo para que run.bat siga. NUEVA PRUEBA lo cancela.
+        private const int AutoCloseSeconds = 3;
+        private Timer _autoClose;
+
         private static readonly Color BgDark = AppColors.BgDark;
         private static readonly Color BgCard = AppColors.BgCard;
-        private static readonly Color BgRow = ColorTranslator.FromHtml("#F0F4FB");
-        private static readonly Color BgRowAlt = ColorTranslator.FromHtml("#E8EEF8");
+        private static readonly Color BgRow = StationTheme.AccentMuted;
+        private static readonly Color BgRowAlt = StationTheme.HeaderBg;
         private static readonly Color AccentCyan = AppColors.AccentCyan;
         private static readonly Color AccentGreen = AppColors.AccentGreen;
         private static readonly Color AccentRed = AppColors.AccentRed;
@@ -109,7 +113,7 @@ namespace BluetoothHeadphoneTest
 
             var hdrPanel = new Panel
             {
-                BackColor = ColorTranslator.FromHtml("#E8EEF8"),
+                BackColor = StationTheme.HeaderBg,
                 Location = new Point(20, y),
                 Size = new Size(w - 40, 30),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
@@ -167,10 +171,32 @@ namespace BluetoothHeadphoneTest
 
             y += 16;
 
-            var btnNew = MakeButton("↺  NUEVA PRUEBA", ColorTranslator.FromHtml("#0099BB"), 20, y, 190, 44);
-            var btnClose = MakeButton("SIGUIENTE PRUEBA", ColorTranslator.FromHtml("#CC2222"), 224, y, 160, 44);
+            Label lblAuto = null;
+            if (passed)
+            {
+                lblAuto = new Label
+                {
+                    Font = StationTheme.BodyBold,
+                    ForeColor = StationTheme.Success,
+                    BackColor = StationTheme.SuccessMuted,
+                    AutoSize = false,
+                    Size = new Size(w - 40, 40),
+                    Location = new Point(20, y),
+                    TextAlign = ContentAlignment.MiddleLeft,
+                    Padding = new Padding(12, 0, 0, 0),
+                    Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+                };
+                card.Controls.Add(lblAuto);
+                y += 52;
+            }
+
+            var btnNew = MakeButton("↺  NUEVA PRUEBA", StationTheme.ButtonKind.Secondary, 20, y, 220);
+            var btnClose = MakeButton("SIGUIENTE PRUEBA", StationTheme.ButtonKind.Primary, 256, y, 240);
             btnNew.Click += (s, e) =>
             {
+                StopAutoClose();
+                if (lblAuto != null)
+                    lblAuto.Visible = false;
                 var btn = (Control)s;
                 btn.FindForm()?.BeginInvoke(new Action(() =>
                 {
@@ -182,7 +208,41 @@ namespace BluetoothHeadphoneTest
             btnClose.Click += (s, e) => FindForm()?.Close();
             card.Controls.AddRange(new Control[] { btnNew, btnClose });
 
-            card.Height = y + 44 + 20;
+            card.Height = y + StationTheme.ButtonHeight + 20;
+
+            if (passed)
+                StartAutoClose(lblAuto);
+        }
+
+        private void StartAutoClose(Label banner)
+        {
+            int left = AutoCloseSeconds;
+            banner.Text = $"✔  Todo aprobado — continuando en {left}…";
+            _autoClose = new Timer { Interval = 1000 };
+            _autoClose.Tick += (s, e) =>
+            {
+                left--;
+                banner.Text = $"✔  Todo aprobado — continuando en {left}…";
+                if (left > 0)
+                    return;
+                StopAutoClose();
+                FindForm()?.Close();
+            };
+            _autoClose.Start();
+        }
+
+        private void StopAutoClose()
+        {
+            _autoClose?.Stop();
+            _autoClose?.Dispose();
+            _autoClose = null;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+                StopAutoClose();
+            base.Dispose(disposing);
         }
 
         private void AddRowLabel(Panel parent, string text, int x, int width,
@@ -203,20 +263,15 @@ namespace BluetoothHeadphoneTest
             parent.Controls.Add(lbl);
         }
 
-        private Button MakeButton(string text, Color bg, int x, int y, int w, int h)
+        private static Button MakeButton(string text, StationTheme.ButtonKind kind, int x, int y, int w)
         {
             var btn = new Button
             {
                 Text = text,
-                Size = new Size(w, h),
+                Size = new Size(w, StationTheme.ButtonHeight),
                 Location = new Point(x, y),
-                FlatStyle = FlatStyle.Flat,
-                BackColor = bg,
-                ForeColor = Color.White,
-                Font = new Font("Segoe UI", 10f, FontStyle.Bold),
-                Cursor = Cursors.Hand
             };
-            btn.FlatAppearance.BorderSize = 0;
+            StationTheme.StyleButton(btn, kind);
             return btn;
         }
     }

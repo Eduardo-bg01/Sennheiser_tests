@@ -10,7 +10,6 @@ namespace BluetoothHeadphoneTest
         private System.ComponentModel.IContainer components = null;
 
         private Panel panelHeader;
-        private Label labelTitle;
         private Label labelDateTime;
 
         private Panel panelProgress;
@@ -40,48 +39,26 @@ namespace BluetoothHeadphoneTest
             this.WindowState = FormWindowState.Maximized;
             this.Bounds = Screen.PrimaryScreen.Bounds;
             this.Text = "PRUEBA DE AUDÍFONOS BLUETOOTH";
-            this.BackColor = ColorTranslator.FromHtml("#F4F7FC");
+            this.BackColor = StationTheme.Bg;
             this.ForeColor = Color.White;
             this.Font = new Font("Segoe UI", 10f);
             this.MinimumSize = new Size(1080, 700);
             this.Load += MainForm_Load;
 
-            panelHeader = new Panel
-            {
-                Dock = DockStyle.Top,
-                Height = 72,
-                BackColor = ColorTranslator.FromHtml("#E8EEF8"),
-                Padding = new Padding(28, 0, 28, 0)
-            };
-
-            labelTitle = new Label
-            {
-                Text = "SISTEMA DE PRUEBA - AUDIFONOS BLUETOOTH",
-                Font = new Font("Segoe UI", 15f, FontStyle.Bold),
-                ForeColor = ColorTranslator.FromHtml("#0099BB"),
-                AutoSize = false,
-                Size = new Size(680, 44),
-                Location = new Point(28, 14),
-                TextAlign = ContentAlignment.MiddleLeft,
-                Anchor = AnchorStyles.Top | AnchorStyles.Left
-            };
-
+            // Encabezado comun de la estacion; el reloj va a la derecha.
+            panelHeader = StationTheme.Header("Prueba de botones");
             labelDateTime = new Label
             {
                 Text = DateTime.Now.ToString("dd/MMM/yyyy  HH:mm"),
-                Font = new Font("Segoe UI", 10f),
-                ForeColor = ColorTranslator.FromHtml("#5A6F90"),
-                AutoSize = false,
-                Size = new Size(230, 44),
-                Location = new Point(panelHeader.Width - 250, 14),
-                TextAlign = ContentAlignment.MiddleRight,
-                Anchor = AnchorStyles.Top | AnchorStyles.Right
+                Font = StationTheme.Body,
+                ForeColor = StationTheme.TextMuted,
+                BackColor = StationTheme.HeaderBg,
+                Dock = DockStyle.Right,
+                Width = 260,
+                Padding = new Padding(0, 0, 24, 0),
+                TextAlign = ContentAlignment.MiddleRight
             };
-
-            panelHeader.Resize += (s, e) =>
-                labelDateTime.Location = new Point(panelHeader.Width - 250, 14);
-
-            panelHeader.Controls.AddRange(new Control[] { labelTitle, labelDateTime });
+            panelHeader.Controls.Add(labelDateTime);
 
             var clockTimer = new System.Windows.Forms.Timer(components) { Interval = 1000, Enabled = true };
             clockTimer.Tick += (s, e) => RefreshDateTime();
@@ -90,7 +67,7 @@ namespace BluetoothHeadphoneTest
             {
                 Dock = DockStyle.Top,
                 Height = 50,
-                BackColor = ColorTranslator.FromHtml("#EAF0FA"),
+                BackColor = StationTheme.AccentMuted,
                 Padding = new Padding(28, 10, 28, 10)
             };
 
@@ -98,7 +75,7 @@ namespace BluetoothHeadphoneTest
             {
                 Text = "Prueba 1 de 6",
                 Font = new Font("Segoe UI", 10f, FontStyle.Bold),
-                ForeColor = ColorTranslator.FromHtml("#0099BB"),
+                ForeColor = StationTheme.Accent,
                 AutoSize = false,
                 Size = new Size(180, 30),
                 Location = new Point(28, 10),
@@ -126,7 +103,7 @@ namespace BluetoothHeadphoneTest
             panelContent = new Panel
             {
                 Dock = DockStyle.Fill,
-                BackColor = ColorTranslator.FromHtml("#F4F7FC"),
+                BackColor = StationTheme.Bg,
                 Padding = new Padding(28, 22, 28, 22)
             };
 
@@ -142,7 +119,7 @@ namespace BluetoothHeadphoneTest
             {
                 Dock = DockStyle.Bottom,
                 Height = 88,
-                BackColor = ColorTranslator.FromHtml("#E8EEF8"),
+                BackColor = StationTheme.HeaderBg,
                 Padding = new Padding(28, 14, 28, 14)
             };
 
@@ -152,7 +129,7 @@ namespace BluetoothHeadphoneTest
                 Size = new Size(176, 54),
                 Location = new Point(28, 16),
                 FlatStyle = FlatStyle.Flat,
-                BackColor = ColorTranslator.FromHtml("#00A85A"),
+                BackColor = StationTheme.Success,
                 ForeColor = Color.White,
                 Font = new Font("Segoe UI", 12f, FontStyle.Bold),
                 Cursor = Cursors.Hand,
@@ -167,7 +144,7 @@ namespace BluetoothHeadphoneTest
                 Size = new Size(176, 54),
                 Location = new Point(214, 16),
                 FlatStyle = FlatStyle.Flat,
-                BackColor = ColorTranslator.FromHtml("#CC2222"),
+                BackColor = StationTheme.Danger,
                 ForeColor = Color.White,
                 Font = new Font("Segoe UI", 12f, FontStyle.Bold),
                 Cursor = Cursors.Hand,
@@ -180,7 +157,7 @@ namespace BluetoothHeadphoneTest
             {
                 Text = "Esperando inicio de prueba...",
                 Font = new Font("Segoe UI", 10f, FontStyle.Italic),
-                ForeColor = ColorTranslator.FromHtml("#5A6F90"),
+                ForeColor = StationTheme.TextMuted,
                 AutoSize = false,
                 Size = new Size(420, 54),
                 Location = new Point(28, 16),

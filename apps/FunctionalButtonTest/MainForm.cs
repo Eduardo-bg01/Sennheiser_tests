@@ -34,25 +34,20 @@ namespace BluetoothHeadphoneTest
         {
             labelDateTime.Text = DateTime.Now.ToString("dd/MMM/yyyy  HH:mm");
 
-            int totalSteps = stepManager.TotalTests;
-            int totalReal = totalSteps - 1;
-            int currentIndex = _session.CurrentTestIndex;
+            int total = stepManager.TotalTests;
+            int current = _session.CurrentTestIndex;
 
-            if (currentIndex == 0)
-            {
-                labelProgress.Text = "Preparación";
-                progressBarMain.Value = 0;
-            }
-            else if (currentIndex >= totalSteps)
+            if (current > total)
             {
                 labelProgress.Text = "Completado";
                 progressBarMain.Value = 100;
             }
             else
             {
-                int displayIndex = currentIndex;
-                labelProgress.Text = $"Prueba {displayIndex} de {totalReal}";
-                progressBarMain.Value = Math.Min((displayIndex - 1) * 100 / totalReal, 100);
+                // Pasos 1..N; antes de empezar (0) la barra queda en cero.
+                int step = Math.Max(current, 1);
+                labelProgress.Text = $"Prueba {step} de {total}";
+                progressBarMain.Value = Math.Min((step - 1) * 100 / Math.Max(total, 1), 100);
             }
         }
 

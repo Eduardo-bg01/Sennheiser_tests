@@ -53,7 +53,7 @@ namespace BluetoothHeadphoneTest
             {
                 Font = new Font("Segoe UI", 9f, FontStyle.Bold),
                 ForeColor = AccentCyan,
-                BackColor = ColorTranslator.FromHtml("#E0F4FA"),
+                BackColor = StationTheme.AccentMuted,
                 AutoSize = false,
                 Size = new Size(160, 28),
                 Location = new Point(16, 14),
@@ -67,8 +67,8 @@ namespace BluetoothHeadphoneTest
                     ? "🎧  (sin dispositivo)"
                     : $"🎧  {DeviceAssets.DeviceName}",
                 Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-                ForeColor = ColorTranslator.FromHtml("#1A2640"),
-                BackColor = ColorTranslator.FromHtml("#E0F4FA"),
+                ForeColor = StationTheme.TextPrimary,
+                BackColor = StationTheme.AccentMuted,
                 AutoSize = false,
                 Size = new Size(260, 28),
                 Location = new Point(Math.Max(180, card.Width - 280), 14),
@@ -106,7 +106,7 @@ namespace BluetoothHeadphoneTest
                 labelTestName.Size = new Size(Math.Max(200, card.Width - 380), 46);
 
             statusBar = new Panel
-            { BackColor = ColorTranslator.FromHtml("#EAF0FA"), Height = 48, Dock = DockStyle.Bottom };
+            { BackColor = StationTheme.AccentMuted, Height = 48, Dock = DockStyle.Bottom };
             labelStatusIndicator = new Label
             {
                 Text = "⏳  Esperando acción del audífono...",
@@ -120,7 +120,7 @@ namespace BluetoothHeadphoneTest
 
             stepsPanel = new Panel
             {
-                BackColor = ColorTranslator.FromHtml("#EAF0FA"),
+                BackColor = StationTheme.AccentMuted,
                 Location = new Point(16, 128),
                 Size = new Size(400, 200),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
@@ -227,7 +227,7 @@ namespace BluetoothHeadphoneTest
                 Text = "ℹ  " + text,
                 Font = new Font("Segoe UI", 9.5f),
                 ForeColor = AccentCyan,
-                BackColor = ColorTranslator.FromHtml("#E0F4FA"),
+                BackColor = StationTheme.AccentMuted,
                 AutoSize = false,
                 Size = new Size(stepsPanel.Width - 32, 30),
                 Location = new Point(16, y),
@@ -247,7 +247,7 @@ namespace BluetoothHeadphoneTest
                 Text = "⚠  " + text,
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Italic),
                 ForeColor = AccentYellow,
-                BackColor = ColorTranslator.FromHtml("#FFF8E0"),
+                BackColor = StationTheme.PendingMuted,
                 AutoSize = false,
                 Size = new Size(stepsPanel.Width - 32, 30),
                 Location = new Point(16, y),
@@ -271,7 +271,7 @@ namespace BluetoothHeadphoneTest
                 Size = new Size(gifW, gifH),
                 Location = new Point(gifX, 128),
                 SizeMode = PictureBoxSizeMode.Zoom,
-                BackColor = ColorTranslator.FromHtml("#EAF0FA"),
+                BackColor = StationTheme.AccentMuted,
                 BorderStyle = BorderStyle.None,
                 Anchor = AnchorStyles.Top | AnchorStyles.Right | AnchorStyles.Bottom
             };
@@ -406,7 +406,7 @@ namespace BluetoothHeadphoneTest
 
             _vizBar = new Panel
             {
-                BackColor = ColorTranslator.FromHtml("#EAF0FA"),
+                BackColor = StationTheme.AccentMuted,
                 Location = new Point(8, 62),
                 Size = new Size(Width - 16, 26),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
@@ -478,11 +478,11 @@ namespace BluetoothHeadphoneTest
         {
             var g = e.Graphics;
             var panel = (Panel)sender;
-            g.Clear(ColorTranslator.FromHtml("#EAF0FA"));
+            g.Clear(StationTheme.AccentMuted);
 
             if (Audio.State != AudioPlayer.PlayerState.Playing)
             {
-                using var b = new SolidBrush(ColorTranslator.FromHtml("#C8D4E8"));
+                using var b = new SolidBrush(StationTheme.Border);
                 g.FillRectangle(b, 2, panel.Height / 2 - 1, panel.Width - 4, 2);
                 return;
             }
@@ -518,102 +518,6 @@ namespace BluetoothHeadphoneTest
         }
     }
 
-    public class HeadphonesOnPanel : TestPanel
-    {
-        public HeadphonesOnPanel() : base("Coloque los audífonos", "🎧")
-        {
-            labelTestNumber.Text = "PREPARACIÓN";
-            labelTestNumber.BackColor = ColorTranslator.FromHtml("#FFF8E0");
-            labelTestNumber.ForeColor = AccentYellow;
-            stepsPanel.Visible = false;
-
-            var lblMain = new Label
-            {
-                Text = "Coloque los audífonos\nen las orejas",
-                Font = new Font("Segoe UI", 22f, FontStyle.Bold),
-                ForeColor = TextPrimary,
-                AutoSize = false,
-                Size = new Size(400, 180),
-                TextAlign = ContentAlignment.MiddleLeft,
-                Anchor = AnchorStyles.None
-            };
-
-            var btnReady = new Button
-            {
-                Text = "🎧  Listo — Continuar",
-                Font = new Font("Segoe UI", 12f, FontStyle.Bold),
-                ForeColor = Color.White,
-                BackColor = AccentGreen,
-                FlatStyle = FlatStyle.Flat,
-                Size = new Size(260, 52),
-                Cursor = Cursors.Hand,
-                Anchor = AnchorStyles.None
-            };
-            btnReady.FlatAppearance.BorderSize = 0;
-            btnReady.Click += (s, e) => FireTestCompleted(true);
-
-            var picBox = new PictureBox
-            {
-                Size = new Size(500, 340),
-                SizeMode = PictureBoxSizeMode.Zoom,
-                BackColor = ColorTranslator.FromHtml("#EAF0FA"),
-                BorderStyle = BorderStyle.None,
-                Anchor = AnchorStyles.None
-            };
-
-            picBox.Paint += (s, e) =>
-            {
-                if (picBox.Image != null) return;
-                using var pen = new Pen(BorderColor, 1);
-                using var font = new Font("Segoe UI", 9f, FontStyle.Italic);
-                using var brush = new SolidBrush(TextMuted);
-                e.Graphics.DrawRectangle(pen, 0, 0, picBox.Width - 1, picBox.Height - 1);
-                e.Graphics.DrawString("[ Imagen ]", font, brush,
-                    new RectangleF(0, 0, picBox.Width, picBox.Height),
-                    new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center });
-            };
-
-            try
-            {
-                var img = DeviceAssets.LoadDeviceImage();
-                if (img != null) picBox.Image = img;
-            }
-            catch { }
-
-            card.Controls.AddRange(new Control[] { lblMain, btnReady, picBox });
-
-            Action relayout = () =>
-            {
-                int w = card.Width;
-                int h = card.Height;
-                int cy = 128;
-
-                int leftW = (int)(w * 0.44);
-                int textH = 180;
-                int textY = cy + (h - cy - 48 - 52 - textH) / 2;
-                textY = Math.Max(cy + 16, textY);
-
-                lblMain.Location = new Point(24, textY);
-                lblMain.Size = new Size(leftW - 32, textH);
-
-                btnReady.Location = new Point(24, textY + textH + 16);
-                btnReady.Size = new Size(Math.Min(260, leftW - 32), 52);
-
-                int imgX = leftW + 16;
-                int imgW = Math.Max(80, w - imgX - 16);
-                int imgH = Math.Max(80, h - cy - 48 - 16);   // 48 = statusBar
-                picBox.Location = new Point(imgX, cy);
-                picBox.Size = new Size(imgW, imgH);
-            };
-
-            card.Resize += (s, e) => relayout();
-            this.HandleCreated += (s, e) => relayout();
-            relayout();
-
-            SetStatus("⏳  Coloque los audífonos y presione Continuar...", AccentYellow);
-        }
-    }
-
     public class BluetoothConnectionPanel : TestPanel
     {
         private System.Windows.Forms.Timer _pollTimer;
@@ -634,7 +538,7 @@ namespace BluetoothHeadphoneTest
                 Text = "Dispositivo objetivo: (cargando...)",
                 Font = new Font("Segoe UI", 10f, FontStyle.Bold),
                 ForeColor = AccentCyan,
-                BackColor = ColorTranslator.FromHtml("#E0F4FA"),
+                BackColor = StationTheme.AccentMuted,
                 AutoSize = false,
                 Size = new Size(stepsPanel.Width - 10, 28),
                 Location = new Point(16, 188),

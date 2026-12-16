@@ -8,15 +8,13 @@ namespace AudioTest
 {
     public partial class Form1 : Form
     {
-        private static readonly Color BgApp = ColorTranslator.FromHtml("#F4F7FC");
-        private static readonly Color BgCard = ColorTranslator.FromHtml("#FFFFFF");
-        private static readonly Color Border = ColorTranslator.FromHtml("#D7E1F0");
-        private static readonly Color Accent = ColorTranslator.FromHtml("#0099BB");
-        private static readonly Color AccentMuted = ColorTranslator.FromHtml("#EAF1FA");
-        private static readonly Color Success = ColorTranslator.FromHtml("#00A85A");
-        private static readonly Color Danger = ColorTranslator.FromHtml("#CC2222");
-        private static readonly Color TextPrimary = ColorTranslator.FromHtml("#1A2640");
-        private static readonly Color TextMuted = ColorTranslator.FromHtml("#5A6F90");
+        private static readonly Color BgApp = StationTheme.Bg;
+        private static readonly Color BgCard = StationTheme.Card;
+        private static readonly Color Accent = StationTheme.Accent;
+        private static readonly Color Success = StationTheme.Success;
+        private static readonly Color Danger = StationTheme.Danger;
+        private static readonly Color TextPrimary = StationTheme.TextPrimary;
+        private static readonly Color TextMuted = StationTheme.TextMuted;
 
         public int step = 1;
 
@@ -106,6 +104,7 @@ namespace AudioTest
             InitializeComponent();
             ApplyCohesiveTheme();
             CreateConnectionInfoLabel();
+            StationTheme.AddHeader(this, "Prueba de audio");
             Resize += (_, _) => ApplyProfessionalLayout();
             FormClosing += (s, e) => { try { if (!benchError && !File.Exists("hearingPassResults.txt")) File.WriteAllText("hearingPassResults.txt", "False"); } catch { } };
         }
@@ -643,7 +642,7 @@ namespace AudioTest
         {
             BackColor = BgApp;
             MinimumSize = new Size(1080, 700);
-            Font = new Font("Segoe UI", 10F, FontStyle.Regular);
+            Font = StationTheme.Body;
             tableLayoutPanel1.BackColor = BgApp;
             tableLayoutPanel1.Padding = new Padding(24, 18, 24, 18);
             tableLayoutPanel1.RowStyles[0] = new RowStyle(SizeType.Absolute, 36F);
@@ -656,14 +655,25 @@ namespace AudioTest
             tableLayoutPanel2.Padding = new Padding(0);
 
             ApplyThemeToControlTree(this);
-            StylePrimaryButton(btnNext, "Siguiente", Accent, Color.White);
-            StyleSecondaryButton(btnCancel, "Cancelar");
-            StylePrimaryButton(btnPass, "Si", Success, Color.White);
-            StylePrimaryButton(btnFail, "No", Danger, Color.White);
-            StyleHeadline(label1);
-            StyleHeadline(label2);
-            StyleHeadline(label3);
-            label4.Font = new Font("Segoe UI", 22F, FontStyle.Bold);
+            btnNext.Text = "Siguiente";
+            btnCancel.Text = "Cancelar";
+            btnPass.Text = "Sí";
+            btnFail.Text = "No";
+            StationTheme.StyleButton(btnNext, StationTheme.ButtonKind.Primary);
+            StationTheme.StyleButton(btnCancel, StationTheme.ButtonKind.Secondary);
+            StationTheme.StyleButton(btnPass, StationTheme.ButtonKind.Success);
+            StationTheme.StyleButton(btnFail, StationTheme.ButtonKind.Danger);
+            foreach (var headline in new[] { label1, label2, label3 })
+            {
+                headline.ForeColor = TextPrimary;
+                headline.Font = StationTheme.Title;
+            }
+            label4.Font = StationTheme.Heading;
+            foreach (var caption in new[] { labelHeadphones, labelSpeakers, labelMicrophones })
+            {
+                caption.Font = StationTheme.BodyBold;
+                caption.ForeColor = TextMuted;
+            }
 
             foreach (var combo in new[]
             {
@@ -672,9 +682,9 @@ namespace AudioTest
                 comboMicrophones
             })
             {
-                combo.BackColor = Color.White;
+                combo.BackColor = StationTheme.Card;
                 combo.ForeColor = TextPrimary;
-                combo.Font = new Font("Segoe UI", 13F);
+                combo.Font = StationTheme.Input;
                 combo.FlatStyle = FlatStyle.Flat;
             }
 
@@ -717,42 +727,6 @@ namespace AudioTest
             }
         }
 
-        private static void StyleButton(Button button, Color bgColor, Color foreColor)
-        {
-            button.BackColor = bgColor;
-            button.ForeColor = foreColor;
-            button.FlatStyle = FlatStyle.Flat;
-            button.FlatAppearance.BorderSize = 0;
-            button.Font = new Font("Segoe UI", 16F, FontStyle.Bold);
-            button.Height = 56;
-            button.Margin = new Padding(8);
-        }
-
-        private static void StylePrimaryButton(Button button, string text, Color bgColor, Color foreColor)
-        {
-            button.Text = text;
-            StyleButton(button, bgColor, foreColor);
-        }
-
-        private static void StyleSecondaryButton(Button button, string text)
-        {
-            button.Text = text;
-            button.BackColor = AccentMuted;
-            button.ForeColor = TextPrimary;
-            button.FlatStyle = FlatStyle.Flat;
-            button.FlatAppearance.BorderSize = 1;
-            button.FlatAppearance.BorderColor = Border;
-            button.Font = new Font("Segoe UI", 16F, FontStyle.Bold);
-            button.Height = 56;
-            button.Margin = new Padding(8);
-        }
-
-        private static void StyleHeadline(Label label)
-        {
-            label.ForeColor = TextPrimary;
-            label.Font = new Font("Segoe UI", 20F, FontStyle.Bold);
-        }
-
         private void ApplyProfessionalLayout()
         {
             int pad = 40;
@@ -773,17 +747,20 @@ namespace AudioTest
             //START-MOD FONG
             int startX = (content1.Width - maxW) / 2;
 
-            labelHeadphones.Location = new Point(startX, 100);
-            comboHeadphones.Location = new Point(startX, 145);
-            comboHeadphones.Width = maxW;
-
-            labelSpeakers.Location = new Point(startX, 225);
-            comboSpeakers.Location = new Point(startX, 270);
-            comboSpeakers.Width = maxW;
-
-            labelMicrophones.Location = new Point(startX, 350);
-            comboMicrophones.Location = new Point(startX, 395);
-            comboMicrophones.Width = maxW;
+            // Cada etiqueta sobre su lista, con el alto real de la fuente: nada se encima.
+            int y = content1.Padding.Top + label1.Height + 24;
+            foreach (var (caption, combo) in new (Label, ComboBox)[]
+            {
+                (labelHeadphones, comboHeadphones),
+                (labelSpeakers, comboSpeakers),
+                (labelMicrophones, comboMicrophones),
+            })
+            {
+                caption.SetBounds(startX, y, maxW, TextRenderer.MeasureText("Ág", caption.Font).Height + 4);
+                combo.Location = new Point(startX, caption.Bottom + 6);
+                combo.Width = maxW;
+                y = combo.Bottom + 28;
+            }
             //END-MOD FONG
 
             tableLayoutPanel3.Height = 130;

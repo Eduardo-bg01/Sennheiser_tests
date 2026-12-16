@@ -15,7 +15,7 @@ namespace BluetoothHeadphoneTest
         private static readonly Color AccentCyan = AppColors.AccentCyan;
         private static readonly Color AccentGreen = AppColors.AccentGreen;
         private static readonly Color AccentYellow = AppColors.AccentYellow;
-        private static readonly Color AccentBlue = ColorTranslator.FromHtml("#3B6EC8");
+        private static readonly Color AccentBlue = StationTheme.Accent;
         private static readonly Color TextPrimary = AppColors.TextPrimary;
         private static readonly Color TextMuted = AppColors.TextMuted;
         private static readonly Color BorderColor = AppColors.BorderColor;
@@ -80,7 +80,7 @@ namespace BluetoothHeadphoneTest
             {
                 Dock = DockStyle.Top,
                 Height = 90,
-                BackColor = ColorTranslator.FromHtml("#E8EEF8")
+                BackColor = StationTheme.HeaderBg
             };
 
             var lblTitle = new Label
@@ -135,14 +135,14 @@ namespace BluetoothHeadphoneTest
 
             panelJackModel = new Panel
             {
-                BackColor = ColorTranslator.FromHtml("#EEF4FF"),
+                BackColor = StationTheme.AccentMuted,
                 Visible = false,
                 Height = 60,
                 Padding = new Padding(0, 6, 0, 0)
             };
             panelJackModel.Paint += (s, e) =>
             {
-                using var pen = new Pen(ColorTranslator.FromHtml("#B0C4E8"), 1);
+                using var pen = new Pen(StationTheme.Border, 1);
                 e.Graphics.DrawRectangle(pen, 0, 0, panelJackModel.Width - 1, panelJackModel.Height - 1);
             };
 
@@ -192,8 +192,8 @@ namespace BluetoothHeadphoneTest
                 Text = "↺  Actualizar",
                 Size = new Size(160, 44),
                 FlatStyle = FlatStyle.Flat,
-                BackColor = ColorTranslator.FromHtml("#E8EEF8"),
-                ForeColor = ColorTranslator.FromHtml("#1A2640"),
+                BackColor = StationTheme.HeaderBg,
+                ForeColor = StationTheme.TextPrimary,
                 Font = new Font("Segoe UI", 10f, FontStyle.Bold),
                 Cursor = Cursors.Hand
             };
@@ -205,7 +205,7 @@ namespace BluetoothHeadphoneTest
                 Text = "▶  Iniciar Pruebas",
                 Size = new Size(200, 44),
                 FlatStyle = FlatStyle.Flat,
-                BackColor = ColorTranslator.FromHtml("#C8D4E8"),
+                BackColor = StationTheme.Border,
                 ForeColor = Color.White,
                 Font = new Font("Segoe UI", 11f, FontStyle.Bold),
                 Cursor = Cursors.Hand,
@@ -271,7 +271,7 @@ namespace BluetoothHeadphoneTest
                     {
                         listDevices.Items.Add("(No se encontraron dispositivos)");
                         lblStatus.Text = "⚠  No hay dispositivos BT pareados ni jack detectado.";
-                        lblStatus.ForeColor = ColorTranslator.FromHtml("#CC2222");
+                        lblStatus.ForeColor = StationTheme.Danger;
                     }
                     else
                     {
@@ -324,8 +324,8 @@ namespace BluetoothHeadphoneTest
 
             btnStart.Enabled = ok;
             btnStart.BackColor = ok
-                ? ColorTranslator.FromHtml("#00A85A")
-                : ColorTranslator.FromHtml("#C8D4E8");
+                ? StationTheme.Success
+                : StationTheme.Border;
         }
 
         private void TryStart()
@@ -384,8 +384,8 @@ namespace BluetoothHeadphoneTest
             bool selected = (e.State & DrawItemState.Selected) != 0;
 
             var bgColor = selected
-                ? ColorTranslator.FromHtml("#D0EAF5")
-                : (e.Index % 2 == 0 ? BgCard : ColorTranslator.FromHtml("#F0F4FB"));
+                ? StationTheme.Selected
+                : (e.Index % 2 == 0 ? BgCard : StationTheme.AccentMuted);
 
             using var bgBrush = new SolidBrush(bgColor);
             e.Graphics.FillRectangle(bgBrush, e.Bounds);
