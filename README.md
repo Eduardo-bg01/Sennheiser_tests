@@ -311,7 +311,7 @@ RS models test several inputs in one session; the file is `True` only if
 | `distorsion` | hearingPassResults.txt | PASS / FAIL / N/A |
 | `audio_fail` | derived | present only when `distorsion == FAIL` |
 | `left_dbfs`, `left_peak`, `right_dbfs`, `right_peak` | results.json | numbers |
-| `balance` | \|L−R\| ≤ 2 dB (HD/IE), ≤ 3 dB (other models) | PASS / FAIL |
+| `balance` | \|L−R\| < 2.1 dB (HD/IE), < 3.6 dB (other models) | PASS / FAIL |
 | `volume` | always N/A: LevelTest only runs for HD/IE, which have no volume check (L/R levels are still shown without a pass/fail icon) | N/A |
 | `clipping` | peak < -0.1 dBFS | PASS / FAIL |
 | `deteccion_senal` | results.json `signal_present` + operator verdict | PASS / FAIL |
@@ -334,7 +334,7 @@ FAIL, and no `results.json` is a FAIL when LevelTest ran for the model
 
 | Check | FAIL when |
 |---|---|
-| `balance` | Left and right differ by more than **2 dB** for HD/IE models, **3 dB** for any other model. The family rule is the same as run.bat's: `(HD\|IE)` followed by a digit in the model name. A report without a model name gets the 2 dB limit. |
+| `balance` | Left and right differ by **2.1 dB or more** for HD/IE models, **3.6 dB or more** for any other model (2.09 and 3.59 pass). The family rule is the same as run.bat's: `(HD\|IE)` followed by a digit in the model name. A report without a model name gets the 2 dB limit. |
 | `clipping` | Peak is at or above **-0.1 dBFS** (recorded audio cannot exceed 0 dBFS, so near full scale means it was cut off). |
 | `deteccion_senal` | Operator rejected the audio, the operator confirmed "no audio" twice in LevelTest (`signal_present` false or missing), or a channel is missing or at/below **-100 dBFS**. |
 

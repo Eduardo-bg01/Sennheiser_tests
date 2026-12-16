@@ -165,8 +165,11 @@ def test_analyze_audio_levels(_):
     # Same verdict as the LevelTest screen right at a limit: compare raw values, not rounded ones.
     just_below_clip = [dict(good[0], peak_dbfs=-0.1035), good[1]]      # 16-bit sample 32380
     assert getFinalResults.analyze_audio_levels(just_below_clip)["clipping"] == "PASS"
-    just_over_balance = [dict(good[0], dbfs=-20.004), dict(good[1], dbfs=-22.0045)]
-    assert getFinalResults.analyze_audio_levels(just_over_balance)["balance"] == "FAIL"
+    # HD/IE balance fails at 2.1 dB: 2.0995 passes even though it shows as 2.10.
+    just_under_balance = [dict(good[0], dbfs=-20.004), dict(good[1], dbfs=-22.1035)]
+    assert getFinalResults.analyze_audio_levels(just_under_balance)["balance"] == "PASS"
+    at_balance_limit = [dict(good[0], dbfs=-20.0), dict(good[1], dbfs=-22.1)]
+    assert getFinalResults.analyze_audio_levels(at_balance_limit)["balance"] == "FAIL"
 
     dead = [dict(good[0], dbfs=-120.0, peak_dbfs=-120.0), dict(good[1], dbfs=-120.0, peak_dbfs=-120.0)]
     res = getFinalResults.analyze_audio_levels(dead)

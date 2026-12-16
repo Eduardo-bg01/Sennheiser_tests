@@ -68,18 +68,19 @@ def results_json(left=-20.0, right=-20.5, left_peak=-3.0, right_peak=-3.5, signa
     return json.dumps(data)
 
 
-def run_station(tmp, files, args=("--some",)):
+def run_station(tmp, files, args=("--some",), env=None):
     """Write the per-unit files, run both scripts as run.bat does, return (rc, data, xml_result)."""
     work = Path(tempfile.mkdtemp(dir=tmp))
     for name, content in files.items():
         (work / name).write_text(content, encoding="utf-8")
+    env = {**os.environ, **(env or {})}
     gfr = subprocess.run([sys.executable, "-I", str(SCRIPTS / "getFinalResults.py"), *args],
-                         cwd=work, capture_output=True, text=True)
+                         cwd=work, capture_output=True, text=True, env=env)
     if gfr.returncode != 0:
         return gfr.returncode, None, None
     data = json.loads((work / "final_results.json").read_text())
     conv = subprocess.run([sys.executable, "-I", str(SCRIPTS / "converter.py"), "--no-upload"],
-                          cwd=work, capture_output=True, text=True)
+                          cwd=work, capture_output=True, text=True, env=env)
     assert conv.returncode == 0, conv.stderr
     root = ET.fromstring((work / "final_results_converted.xml").read_text(encoding="utf-8"))
     return 0, data, root.find("./ns0:xDoc/record/Result", NS).text
@@ -247,19 +248,26 @@ def test_station_levels(tmp):
 
 
 def test_station_balance_limit_per_model(tmp):
-    """2 dB for HD/IE (and for a report without a model name), 3 dB for every other model."""
+    """Balance fails at 2.1 dB for HD/IE (and a report without a model name), 3.6 dB for every other model."""
     req = ("--some", "--require-levels")
     for device, diff, expected in [
         ("HD 550 / 560S / 569 / 599 / 600 / 650 / 660S2", 2.0, "PASS"),
+        ("HD 550 / 560S / 569 / 599 / 600 / 650 / 660S2", 2.01, "PASS"),
+        ("HD 550 / 560S / 569 / 599 / 600 / 650 / 660S2", 2.09, "PASS"),
+        ("HD 550 / 560S / 569 / 599 / 600 / 650 / 660S2", 2.1, "FAIL"),
         ("HD 550 / 560S / 569 / 599 / 600 / 650 / 660S2", 2.5, "FAIL"),
         ("IE 200 / 600 / 900", 2.5, "FAIL"),
         ("Headphones (HD 400U)", 2.5, "FAIL"),
         ("", 2.5, "FAIL"),
         ("Momentum 4", 2.5, "PASS"),
         ("Momentum 4", 3.0, "PASS"),
-        ("Momentum 4", 3.5, "FAIL"),
+        ("Momentum 4", 3.5, "PASS"),
+        ("Momentum 4", 3.51, "PASS"),
+        ("Momentum 4", 3.59, "PASS"),
+        ("Momentum 4", 3.6, "FAIL"),
         ("HDR 175", 2.5, "PASS"),
-        ("RS 195", 3.5, "FAIL"),
+        ("RS 195", 3.5, "PASS"),
+        ("RS 195", 4.0, "FAIL"),
     ]:
         files = unit(device=device, **{"results.json": results_json(left=-20, right=-20 - diff)})
         _, data, result = run_station(tmp, files, req)
@@ -307,7 +315,7 @@ def test_leveltest_thresholds_match_python(_):
     assert const("DeadChannelDbfs") == getFinalResults.DEAD_CHANNEL_DBFS
     assert const("BalanceDbHdIe") == getFinalResults.BALANCE_DB_HD_IE
     assert const("BalanceDbOther") == getFinalResults.BALANCE_DB_OTHER
-    assert "level_diff <= BalanceLimitDb" in src and '"(HD|IE)[0-9]"' in src
+    assert "level_diff < BalanceLimitDb" in src and '"(HD|IE)[0-9]"' in src
 
 
 def test_leveltest_measures_with_the_chosen_devices(_):
@@ -541,6 +549,21 @@ def test_oba_station_runs_everything_without_calibration(_):
     assert 'set "BIN_DIR=%ROOT%bin-oba"' in build
     assert 'del /q "%BIN_DIR%\\estacion_oba.txt"' in build, "a normal station must never keep the OBA marker"
     assert build.count("call :publish ") == 6
+
+
+
+def test_oba_ignores_a_full_scale_peak(tmp):
+    """OBA: a 0 dBFS peak neither stops LevelTest nor fails the unit; production still fails it."""
+    files = unit(**{"results.json": results_json(left_peak=0.0, right_peak=-1.0)})
+    args = ("--some", "--require-levels")
+    _, data, result = run_station(tmp, files, args, env={"ESTACION_OBA": "1"})
+    assert data["clipping"] == "N/A" and result == "PASS", (data, result)
+    _, data, result = run_station(tmp, files, args, env={"ESTACION_OBA": ""})
+    assert data["clipping"] == "FAIL" and result == "FAIL", (data, result)
+    src = LEVELTEST.read_text(encoding="utf-8-sig")
+    assert 'GetEnvironmentVariable("ESTACION_OBA") == "1"' in src
+    assert "if (!IgnoreClipping && peak >= ClipPeakDbfs)" in src
+    assert 'set "ESTACION_OBA=1"' in bat_text()
 
 
 def test_golden_calibration_on_demand(_):

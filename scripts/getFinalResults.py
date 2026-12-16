@@ -21,10 +21,11 @@ FILE_PATTERN_TIME_START = "tiempo1.txt"
 FILE_PATTERN_TIME_END = "tiempo2.txt"
 
 # Audio measurement thresholds
-# Max L/R difference in dB. HD/IE use the tighter limit, as does a unit with no
-# model name (fail-closed). Same family rule as run.bat and LevelTest.
-BALANCE_DB_HD_IE = 2
-BALANCE_DB_OTHER = 3
+# L/R difference in dB at which balance FAILS (2.09 passes, 2.1 fails). HD/IE use the
+# tighter limit, as does a unit with no model name (fail-closed). Same family rule
+# as run.bat and LevelTest.
+BALANCE_DB_HD_IE = 2.1
+BALANCE_DB_OTHER = 3.6
 HD_IE_FAMILY = re.compile(r"(HD|IE)[0-9]")
 # PCM can't exceed full scale, so a peak within 0.1 dB of it means the signal was cut off.
 CLIPPING_THRESHOLD = -0.1  # dBFS - peak at or above this is clipping
@@ -142,7 +143,7 @@ def analyze_audio_levels(measurements, balance_db=BALANCE_DB_HD_IE):
 
     if left_dbfs is not None and right_dbfs is not None:
         diff = abs(right_dbfs - left_dbfs)
-        results["balance"] = RESULT_PASS if diff <= balance_db else RESULT_FAIL
+        results["balance"] = RESULT_PASS if diff < balance_db else RESULT_FAIL
 
 
     if left_peak is not None and right_peak is not None:
@@ -206,6 +207,9 @@ def main():
         # LevelTest solo corre para HD/IE (run.bat), que no tienen control de volumen.
         audio_analysis["volume"] = "N/A"
         final_results.update(audio_analysis)
+        # OBA station (run.bat ESTACION_OBA=1): a 0 dBFS peak is ignored, as in LevelTest.
+        if os.environ.get("ESTACION_OBA") == "1":
+            final_results["clipping"] = "N/A"
     elif args.require_levels:
         for field in LEVEL_RESULT_FIELDS:
             final_results[field] = RESULT_FAIL

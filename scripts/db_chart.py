@@ -9,23 +9,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Tuple
 
-MIN_DB_FLOOR = -120.0  # Minimum dB value for unrepresentable audio
-DEFAULT_CALIBRATION_SPL = 94.0  # Reference SPL for calibration
+MIN_DB_FLOOR = -120.0
+DEFAULT_CALIBRATION_SPL = 94.0
 
-# Signal-presence thresholds.
-# ponytail: provisional values until calibrated against known-good units in the field.
-# Tune after a week of real data (see README "Signal presence detection").
-SIGNAL_MIN_DBFS = -30.0     # absolute floor: below this nothing meaningful was captured
-SIGNAL_MAX_CREST_DB = 20.0  # peak-to-RMS: real sweeps/music sit lower, ambient clicks higher
-SIGNAL_MIN_SNR_DB = 6.0     # measured level must clear the daily ambient baseline by this much
+SIGNAL_MIN_DBFS = -30.0     
+SIGNAL_MAX_CREST_DB = 20.0  
+SIGNAL_MIN_SNR_DB = 6.0
 
-# PCM sample width scaling factors
 PCM_SCALE_8BIT = 128.0
 PCM_SCALE_16BIT = 32768.0
 PCM_SCALE_24BIT = 8388608.0
 PCM_SCALE_32BIT = 2147483648.0
 
-# Chart rendering constants
 CHART_FIGSIZE = (8, 4.5)
 CHART_DPI = 150
 ASCII_CHART_WIDTH = 50

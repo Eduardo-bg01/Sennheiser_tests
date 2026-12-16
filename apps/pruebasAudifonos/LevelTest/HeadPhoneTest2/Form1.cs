@@ -27,12 +27,16 @@ namespace HeadPhoneTest2
         // Mismos umbrales que scripts/getFinalResults.py (test_pipeline.py lo verifica).
         private const double ClipPeakDbfs = -0.1;
         private const double DeadChannelDbfs = -100;
-        private const double BalanceDbHdIe = 2;
-        private const double BalanceDbOther = 3;
+        // Diferencia L/R a la que el balance FALLA (2.09 pasa, 2.1 falla).
+        private const double BalanceDbHdIe = 2.1;
+        private const double BalanceDbOther = 3.6;
         private const int MinLevelVolume = 40;
         private const string DevicesFile = "leveltest_dispositivos.txt";
         private int levelVolume = VolumeFromEnv("LEVEL_VOLUME", 85);
         private int noSignalStrikes;
+        // Estacion OBA (run.bat pone ESTACION_OBA=1): un pico a 0 dBFS no detiene la
+        // medicion ni reprueba la unidad. getFinalResults.py registra clipping N/A.
+        private static readonly bool IgnoreClipping = Environment.GetEnvironmentVariable("ESTACION_OBA") == "1";
 
         private System.Windows.Forms.Timer timer;
         private int seconds = 5;
@@ -469,7 +473,7 @@ namespace HeadPhoneTest2
 
                 // Saturar el E.A.R.S. es un ajuste del banco (volumen/ganancia), no un
                 // defecto de la unidad: se baja el volumen y se repite.
-                if (peak >= ClipPeakDbfs)
+                if (!IgnoreClipping && peak >= ClipPeakDbfs)
                 {
                     bool lowered = levelVolume > MinLevelVolume;
                     if (lowered)
@@ -521,7 +525,7 @@ namespace HeadPhoneTest2
                     btnRepeat.Left = (panel12.Width - btnRepeat.Width) / 2;
                     btnRepeat.Top = (panel12.Height - btnRepeat.Height) / 2;
 
-                    bool balancePass = level_diff <= BalanceLimitDb;
+                    bool balancePass = level_diff < BalanceLimitDb;
                     balanceImg.Image = balancePass ? Properties.Resources.check : Properties.Resources.x;
                     balanceDetails.ForeColor = balancePass ? TextPrimary : Danger;
                     if (!balancePass)
@@ -553,12 +557,21 @@ namespace HeadPhoneTest2
                         levelDetails.ForeColor = TextPrimary;
                     }
 
-                    bool clippingPass = peak < ClipPeakDbfs;
-                    clippingImg.Image = clippingPass ? Properties.Resources.check : Properties.Resources.x;
-                    clippingDetails.ForeColor = clippingPass ? TextPrimary : Danger;
-                    if (!clippingPass)
+                    if (IgnoreClipping)
                     {
-                        clippingDetails.Text += "\nVolumen excesivo (clipping)";
+                        // OBA: el pico se muestra sin ✔/✖, como el volumen en HD/IE.
+                        clippingImg.Image = null;
+                        clippingDetails.ForeColor = TextPrimary;
+                    }
+                    else
+                    {
+                        bool clippingPass = peak < ClipPeakDbfs;
+                        clippingImg.Image = clippingPass ? Properties.Resources.check : Properties.Resources.x;
+                        clippingDetails.ForeColor = clippingPass ? TextPrimary : Danger;
+                        if (!clippingPass)
+                        {
+                            clippingDetails.Text += "\nVolumen excesivo (clipping)";
+                        }
                     }
 
                     // Solo queda visible si el operador registró la falla por falta de audio.

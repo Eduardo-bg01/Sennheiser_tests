@@ -9,11 +9,8 @@ import sys
 from pathlib import Path
 
 PENDING_DIR = Path('pendientes')
-# The server refused the record itself: resending the same XML can't succeed.
 REJECTED_DIR = PENDING_DIR / 'rechazados'
 UPLOAD_LOG = Path('subidas.log')
-# Only these mean "this XML is wrong". 401/403/404/408/429 are station or
-# server problems, so those records stay pending and are retried.
 REJECT_CODES = {400, 413, 415, 422}
 
 def load_config():
@@ -47,9 +44,6 @@ DEFAULTS = {
     "Program": "HP_MXLR2",
     "dbType": "",
 }
-
-# Subtest names matching test results.
-# Appended entries keep existing TestIDNumber values stable for the backend.
 SUBTESTS = [
     "distorsion", "left_dbfs", "left_peak", "right_dbfs", "right_peak",
     "balance", "volume", "clipping", "bluetooth", "play_pausa",
@@ -58,7 +52,6 @@ SUBTESTS = [
 ]
 
 def load_json(path):
-    """Load JSON file with UTF-8 encoding."""
     with open(path, 'r', encoding='utf-8') as f:
         return json.load(f)
 
