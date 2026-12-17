@@ -53,7 +53,9 @@ for %%f in (!NEEDED!) do (
     )
 )
 
-if not exist "%REFURBISH_TOOL%" (
+if defined ESTACION_OBA (
+    echo Estacion OBA: sin RefurbishTool.
+) else if not exist "%REFURBISH_TOOL%" (
     echo Aviso: RefurbishTool.exe no encontrado, se omite.
 ) else (
     echo.
@@ -90,8 +92,11 @@ echo.
 
 echo.
 :: Corporate GPO can block unsigned scripts; clear the "downloaded from internet" mark once.
-powershell -NoProfile -Command "Unblock-File -LiteralPath '%ROOT%show_bluetooth.ps1' -ErrorAction SilentlyContinue"
-powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%show_bluetooth.ps1" -Mode connect
+:: OBA conecta y desconecta el Bluetooth a mano: no usa show_bluetooth.ps1.
+if not defined ESTACION_OBA (
+    powershell -NoProfile -Command "Unblock-File -LiteralPath '%ROOT%show_bluetooth.ps1' -ErrorAction SilentlyContinue"
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%show_bluetooth.ps1" -Mode connect
+)
 echo.
 
 :: Record start time
@@ -265,7 +270,7 @@ if not "%UPLOAD_RC%"=="0" if not "%UPLOAD_RC%"=="3" if not defined UPLOAD_FAILED
 echo Limpiando dispositivos Bluetooth...
 powershell -NoProfile -Command "$mac = ($env:DEVICE_MAC -replace '[^0-9A-Fa-f]',''); if ($mac.Length -eq 12) { $ErrorActionPreference = 'SilentlyContinue'; Get-PnpDevice -Class Bluetooth | Where-Object { $_.InstanceId -match $mac } | Remove-PnpDevice -Confirm:$false }" >nul 2>&1
 
-powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%show_bluetooth.ps1" -Mode disconnect
+if not defined ESTACION_OBA powershell -NoProfile -ExecutionPolicy Bypass -File "%ROOT%show_bluetooth.ps1" -Mode disconnect
 
 if "%UPLOAD_FAILED%"=="2" (
     echo.

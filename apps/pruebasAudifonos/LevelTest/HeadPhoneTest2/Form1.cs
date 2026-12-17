@@ -549,22 +549,29 @@ namespace HeadPhoneTest2
             this.Invoke(() =>
             {
                 timer?.Stop();
-                ShowResultsScreen($"{title}: la unidad NO fue evaluada.\r\n{message}\r\nCorrija y presione \"Repetir prueba\".");
+                ShowResultsScreen($"{title}: la unidad NO fue evaluada.\r\n{message}\r\nCorrija y presione \"Repetir prueba\".", evaluated: false);
                 btnNext.Enabled = false;
                 btnCancel.Enabled = true;
             });
         }
 
-        private void ShowResultsScreen(string? warning)
+        // evaluated=false: medicion descartada; se ven los valores pero sin verde/rojo ni veredicto.
+        private void ShowResultsScreen(string? warning, bool evaluated = true)
         {
+            CardData? Shown(CardData card) => evaluated ? card : card with { Verdict = Verdict.Info };
+            // Mismo criterio que getFinalResults.py: balance, clipping (salvo OBA) y senal presente.
+            bool? overall = evaluated && measured
+                ? level_diff < BalanceLimitDb && (IgnoreClipping || peak < ClipPeakDbfs) && signal_present == true
+                : null;
             resultsView.ShowResults(
-                measured ? BalanceCard() : null,
-                measured && !hideVolume ? VolumeCard() : null,
-                measured ? ClippingCard() : null,
+                measured ? Shown(BalanceCard()) : null,
+                measured && !hideVolume ? Shown(VolumeCard()) : null,
+                measured ? Shown(ClippingCard()) : null,
                 warning,
                 (measured ? MeasurementText() : "Sin medición.") +
                 $"\r\nModelo: {Environment.GetEnvironmentVariable("DEVICE_NAME")} · límite balance {BalanceLimitDb} dB · " +
-                $"volumen {levelVolume}% · OBA: {(IgnoreClipping ? "sí" : "no")} · Log: {Path.GetFullPath(DebugLogFile)}");
+                $"volumen {levelVolume}% · OBA: {(IgnoreClipping ? "sí" : "no")} · Log: {Path.GetFullPath(DebugLogFile)}",
+                overall);
             content5.Visible = false;
             content6.Visible = true;
         }

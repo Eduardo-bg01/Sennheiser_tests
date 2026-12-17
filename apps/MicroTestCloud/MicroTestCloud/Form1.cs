@@ -123,43 +123,24 @@ namespace MicroTestCloud
             this.ForeColor = TextPrimary;
             this.AutoScroll = false;
             this.MinimumSize = new Size(1280, 760);
+            // Todo se posiciona en pixeles a partir del tamano de la pantalla: escalar por
+            // fuente movia unas piezas y otras no (titulo debajo de los botones ✕/─).
+            this.AutoScaleMode = AutoScaleMode.None;
 
             int SW = Screen.PrimaryScreen.Bounds.Width;
             int SH = Screen.PrimaryScreen.Bounds.Height;
             int titleH = StationTheme.HeaderHeight;
             int pad = 20;
 
-            // ── Barra de título ────────────────────────────────────────
-            var titleBar = new Panel
-            {
-                Size = new Size(SW, titleH),
-                BackColor = StationTheme.HeaderBg
-            };
-
-            // Franja de acento, igual que el encabezado de las demas apps.
-            var dot = new Panel
-            {
-                Size = new Size(6, titleH),
-                Location = new Point(0, 0),
-                BackColor = AccentCyan
-            };
-
-            var lblAppTitle = new Label
-            {
-                Text = "Prueba de micrófono",
-                Font = StationTheme.Heading,
-                ForeColor = TextPrimary,
-                Location = new Point(18, (titleH - 30) / 2),
-                AutoSize = true,
-                BackColor = Color.Transparent
-            };
+            // ── Barra de título: encabezado comun; ✕/─ acoplados a la derecha, en la misma fila ──
+            var titleBar = StationTheme.Header("Prueba de micrófono");
 
             var btnClose = new Button
             {
                 Text = "✕",
                 Font = new Font("Segoe UI", 11f),
-                Size = new Size(52, titleH),
-                Location = new Point(SW - 52, 0),
+                Dock = DockStyle.Right,
+                Width = 52,
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Color.Transparent,
                 ForeColor = TextMuted,
@@ -176,8 +157,8 @@ namespace MicroTestCloud
             {
                 Text = "─",
                 Font = new Font("Segoe UI", 11f),
-                Size = new Size(52, titleH),
-                Location = new Point(SW - 104, 0),
+                Dock = DockStyle.Right,
+                Width = 52,
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Color.Transparent,
                 ForeColor = TextMuted,
@@ -190,9 +171,12 @@ namespace MicroTestCloud
             btnMin.MouseEnter += (s, e) => btnMin.ForeColor = TextPrimary;
             btnMin.MouseLeave += (s, e) => btnMin.ForeColor = TextMuted;
 
-            titleBar.Controls.AddRange(new Control[] { dot, lblAppTitle, btnMin, btnClose });
+            // El ultimo agregado se acopla primero: ✕ queda en el borde derecho.
+            titleBar.Controls.Add(btnMin);
+            titleBar.Controls.Add(btnClose);
             titleBar.MouseDown += DragForm;
-            lblAppTitle.MouseDown += DragForm;
+            foreach (var lbl in titleBar.Controls.OfType<Label>())
+                lbl.MouseDown += DragForm;
             this.Controls.Add(titleBar);
 
             // ════════════════════════════════════════════════════════════
@@ -497,7 +481,7 @@ namespace MicroTestCloud
                     Path.Combine(baseDir, baseName + ".txt")
                 };
 
-                if (!string.Equals(baseDir.TrimEnd(Path.DirectorySeparatorChar), currentDir.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+                if (!ReportPaths.SameFolder(baseDir, currentDir))
                 {
                     targetPaths.Add(Path.Combine(currentDir, baseName + ".txt"));
                 }
@@ -656,11 +640,9 @@ namespace MicroTestCloud
         {
             if (e.Index < 0) return;
 
-            e.Graphics.FillRectangle(new SolidBrush(
-                (e.State & DrawItemState.Selected) != 0
-                    ? StationTheme.Selected
-                    : Color.White),
-                e.Bounds);
+            bool highlighted = (e.State & DrawItemState.Selected) != 0
+                && (e.State & DrawItemState.ComboBoxEdit) == 0;
+            e.Graphics.FillRectangle(new SolidBrush(highlighted ? StationTheme.Selected : Color.White), e.Bounds);
 
             e.Graphics.DrawString(
                 cmbDevices.Items[e.Index].ToString(),
@@ -1053,6 +1035,7 @@ namespace MicroTestCloud
 
             formResultado.ShowDialog(this);
                 _testResult = formResultado.TestResult;
+                _reportGenerated |= formResultado.ReportSaved;
 
                 // If user explicitly chose PASS or FAIL, ensure the report is present
                 // and close the form so the launcher can continue with the next stage.
@@ -1139,7 +1122,7 @@ namespace MicroTestCloud
 
             File.WriteAllText(txtPath, sb.ToString(), Encoding.UTF8);
 
-            if (!string.Equals(baseDir, currentDir, StringComparison.OrdinalIgnoreCase))
+            if (!ReportPaths.SameFolder(baseDir, currentDir))
             {
                 File.Copy(txtPath, currentTxtPath, true);
             }
@@ -1258,6 +1241,7 @@ namespace MicroTestCloud
 public class FormResultado : Form
 {
     public string TestResult { get; private set; } = "No definido";
+    public bool ReportSaved => _reportGenerated;
     private bool _reportGenerated = false;
 
     // ── Paleta ────────────────────────────────────────────────────────
@@ -1525,7 +1509,7 @@ public class FormResultado : Form
                 _audioStream.CopyTo(fs);
             }
 
-            if (!string.Equals(baseDir, currentDir, StringComparison.OrdinalIgnoreCase))
+            if (!ReportPaths.SameFolder(baseDir, currentDir))
             {
                 File.Copy(txtPath, currentTxtPath, true);
 
@@ -1543,3 +1527,14 @@ public class FormResultado : Form
     }
 
     }
+
+// AppDomain.BaseDirectory termina en '\' y Environment.CurrentDirectory no: compararlos
+// como texto dice "distintos" aunque sean la misma carpeta, y File.Copy copia el reporte
+// sobre si mismo ("being used by another process").
+internal static class ReportPaths
+{
+    public static bool SameFolder(string a, string b) =>
+        string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)),
+                      Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)),
+                      StringComparison.OrdinalIgnoreCase);
+}

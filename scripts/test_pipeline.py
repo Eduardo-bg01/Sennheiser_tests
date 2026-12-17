@@ -528,6 +528,31 @@ def test_run_bat_releases_the_station_per_shift(_):
     assert "CALDATE" not in text, "the old once-a-day check must be gone"
 
 
+def test_oba_skips_refurbish_tool_and_bluetooth_script(_):
+    """OBA connects Bluetooth by hand and has no RefurbishTool; the production station keeps both."""
+    bat = bat_text().replace("\r\n", "\n")
+    refurbish = bat[bat.index('if defined ESTACION_OBA (\n    echo Estacion OBA: sin RefurbishTool.'):]
+    assert refurbish.index("sin RefurbishTool") < refurbish.index('start /wait "" "%REFURBISH_TOOL%"')
+    ps1_calls = [l.strip() for l in bat.splitlines() if "show_bluetooth.ps1" in l and not l.lstrip().startswith("::")]
+    assert ps1_calls, "production still connects/disconnects with the script"
+    connect = bat[bat.index("if not defined ESTACION_OBA (\n    powershell -NoProfile -Command \"Unblock-File"):]
+    assert "-Mode connect" in connect[:connect.index("\n)")]
+    assert any(l.startswith("if not defined ESTACION_OBA powershell") and "-Mode disconnect" in l for l in ps1_calls)
+    build = (REPO / "batch/build-all.bat").read_text(encoding="utf-8").replace("\r\n", "\n")
+    assert 'if defined OBA (\n    del /q "%BIN_DIR%\\show_bluetooth.ps1"' in build
+
+
+def test_microtest_never_copies_the_report_onto_itself(_):
+    """BaseDirectory ends in '\\' and CurrentDirectory does not: same folder must not mean 'copy'."""
+    src = (REPO / "apps/MicroTestCloud/MicroTestCloud/Form1.cs").read_text(encoding="utf-8-sig")
+    copies = [m.start() for m in re.finditer(r"File\.Copy\(txtPath, currentTxtPath", src)]
+    assert len(copies) == 2
+    for at in copies:
+        assert "if (!ReportPaths.SameFolder(baseDir, currentDir))" in src[at - 200:at]
+    assert "Path.TrimEndingDirectorySeparator(Path.GetFullPath(a))" in src
+    assert "_reportGenerated |= formResultado.ReportSaved;" in src, "the close fallback must not overwrite the full report"
+
+
 def test_oba_station_runs_everything_without_calibration(_):
     """build-all.bat oba: same programs, every test on every model, no shift gate, nothing sent to Plus."""
     text = bat_text().replace("\r\n", "\n")
@@ -651,6 +676,17 @@ def test_leveltest_takes_about_30_seconds_and_unlocks_next_with_the_results(_):
     assert "activateButtons();" not in cs_method(src, "private void Timer_Tick(")
     flow = cs_method(src, "void stopActions(")
     assert flow.index("ShowResultsScreen(") < flow.index("activateButtons();")
+
+
+def test_leveltest_green_means_the_same_as_the_record(_):
+    """The green/red banner uses getFinalResults' rule; a discarded measurement shows no verdict."""
+    src = LEVELTEST.read_text(encoding="utf-8-sig")
+    screen = cs_method(src, "private void ShowResultsScreen(")
+    assert "level_diff < BalanceLimitDb && (IgnoreClipping || peak < ClipPeakDbfs) && signal_present == true" in screen
+    assert "evaluated ? card : card with { Verdict = Verdict.Info }" in screen
+    assert "evaluated: false" in cs_method(src, "private void DiscardAndRepeat(")
+    view = LEVELTEST_RESULTS.read_text(encoding="utf-8")
+    assert "Verdict.Pass => (StationTheme.SuccessMuted, StationTheme.Success" in view
 
 
 def test_leveltest_never_hangs_and_always_shows_what_happened(_):

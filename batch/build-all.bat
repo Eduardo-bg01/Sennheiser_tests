@@ -46,7 +46,12 @@ if defined OBA (
 ) else (
     del /q "%BIN_DIR%\estacion_oba.txt" >nul 2>&1
 )
-copy /Y "%ROOT%show_bluetooth.ps1" "%BIN_DIR%\" >nul
+REM OBA conecta el Bluetooth a mano: no lleva show_bluetooth.ps1.
+if defined OBA (
+    del /q "%BIN_DIR%\show_bluetooth.ps1" >nul 2>&1
+) else (
+    copy /Y "%ROOT%show_bluetooth.ps1" "%BIN_DIR%\" >nul
+)
 REM Scripts without the developer tests. config.json is the station's own file
 REM (not in git): copied when the repo has one, otherwise started from the example once.
 robocopy "%ROOT%scripts" "%BIN_DIR%\scripts" /E /XF test_*.py config.example.json /XD __pycache__ /NFL /NDL /NJH /NJS /NP >nul

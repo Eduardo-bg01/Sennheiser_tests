@@ -11,13 +11,15 @@ namespace HeadPhoneTest2
     {
         public event EventHandler? RepeatRequested;
 
+        // Veredicto general: franja verde/roja, o titulo neutro si la medicion no se evaluo.
         private readonly Label title = new()
         {
             Text = "Resultados de la prueba",
             Dock = DockStyle.Top,
-            Height = 56,
+            Height = 64,
             Font = StationTheme.Title,
             ForeColor = StationTheme.TextPrimary,
+            Padding = new Padding(16, 0, 0, 0),
             TextAlign = ContentAlignment.MiddleLeft,
         };
         private readonly Label warning = new()
@@ -72,9 +74,17 @@ namespace HeadPhoneTest2
 
         // Una tarjeta null no se muestra (volumen en HD/IE; todas si no hubo medicion).
         // warningText null: sin aviso. detailsText: valores crudos para depurar.
+        // overallPass: true = APROBADO (verde), false = FALLA (rojo), null = sin veredicto.
         public void ShowResults(CardData? balanceCard, CardData? volumeCard, CardData? clippingCard,
-            string? warningText, string detailsText)
+            string? warningText, string detailsText, bool? overallPass)
         {
+            (title.Text, title.ForeColor, title.BackColor) = overallPass switch
+            {
+                true => ("✔  APROBADO — nivel dentro de límites", StationTheme.Success, StationTheme.SuccessMuted),
+                false => ("✖  FALLA — revise la tarjeta en rojo", StationTheme.Danger, StationTheme.DangerMuted),
+                _ => ("Resultados de la prueba", StationTheme.TextPrimary, StationTheme.Card),
+            };
+
             var shown = new List<ResultCard>();
             foreach (var (card, data) in new[] { (balance, balanceCard), (volume, volumeCard), (clipping, clippingCard) })
             {
@@ -128,7 +138,8 @@ namespace HeadPhoneTest2
         }
     }
 
-    // Tarjeta de un resultado: encabezado arriba; valor, veredicto y nota centrados.
+    // Tarjeta de un resultado: encabezado arriba; simbolo, valor, veredicto y nota centrados.
+    // Verde si pasa, rojo si falla, neutra si solo informa.
     // Se acomoda a mano con el texto medido, asi nada queda cortado ni flotando.
     internal sealed class ResultCard : Panel
     {
@@ -139,6 +150,11 @@ namespace HeadPhoneTest2
         {
             Font = StationTheme.Heading,
             ForeColor = StationTheme.TextMuted,
+            TextAlign = ContentAlignment.MiddleCenter,
+        };
+        private readonly Label glyph = new()
+        {
+            Font = new Font(StationTheme.FontFamily, 48f, FontStyle.Bold),
             TextAlign = ContentAlignment.MiddleCenter,
         };
         private readonly Label value = new()
@@ -161,10 +177,11 @@ namespace HeadPhoneTest2
 
         public ResultCard(string headingText)
         {
-            StationTheme.MakeCard(this);
             BackColor = StationTheme.Bg;
+            DoubleBuffered = true;
+            ResizeRedraw = true;
             heading.Text = headingText;
-            foreach (var label in new[] { heading, value, verdict, note })
+            foreach (var label in new[] { heading, glyph, value, verdict, note })
             {
                 label.AutoSize = false;
                 label.BackColor = Color.Transparent;
@@ -173,19 +190,37 @@ namespace HeadPhoneTest2
             Resize += (_, _) => LayoutContent();
         }
 
+        private Color borderColor = StationTheme.Border;
+        private int borderWidth = 1;
+
         public void Set(CardData data)
         {
+            (BackColor, borderColor, borderWidth, glyph.Text, glyph.ForeColor, value.ForeColor) = data.Verdict switch
+            {
+                Verdict.Pass => (StationTheme.SuccessMuted, StationTheme.Success, 3, "✔", StationTheme.Success, StationTheme.Success),
+                Verdict.Fail => (StationTheme.DangerMuted, StationTheme.Danger, 3, "✖", StationTheme.Danger, StationTheme.Danger),
+                _ => (StationTheme.Bg, StationTheme.Border, 1, "", StationTheme.TextMuted, StationTheme.TextPrimary),
+            };
+            glyph.Visible = glyph.Text.Length > 0;
             value.Text = data.Value;
             (verdict.Text, verdict.ForeColor, verdict.BackColor) = data.Verdict switch
             {
-                Verdict.Pass => ("✔  APROBADO", StationTheme.Success, StationTheme.SuccessMuted),
-                Verdict.Fail => ("✖  FALLA", StationTheme.Danger, StationTheme.DangerMuted),
+                Verdict.Pass => ("✔  APROBADO", Color.White, StationTheme.Success),
+                Verdict.Fail => ("✖  FALLA", Color.White, StationTheme.Danger),
                 _ => ("Informativo", StationTheme.TextMuted, StationTheme.AccentMuted),
             };
             note.Text = data.Note ?? "";
             note.ForeColor = data.Verdict == Verdict.Fail ? StationTheme.Danger : StationTheme.TextMuted;
             note.Visible = !string.IsNullOrEmpty(data.Note);
             LayoutContent();
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            using var pen = new Pen(borderColor, borderWidth) { Alignment = System.Drawing.Drawing2D.PenAlignment.Inset };
+            e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
         }
 
         private void LayoutContent()
@@ -199,13 +234,17 @@ namespace HeadPhoneTest2
             Size chip = TextRenderer.MeasureText(verdict.Text, verdict.Font);
             int chipWidth = Math.Min(width, chip.Width + 36);
             int chipHeight = chip.Height + 14;
+            int glyphHeight = glyph.Visible ? Measure(glyph) : 0;
             int valueHeight = Measure(value);
             int noteHeight = note.Visible ? Measure(note) : 0;
-            int block = valueHeight + Gap + chipHeight + (note.Visible ? Gap + noteHeight : 0);
+            int block = (glyph.Visible ? glyphHeight + Gap : 0) + valueHeight + Gap + chipHeight + (note.Visible ? Gap + noteHeight : 0);
 
             // El bloque valor/veredicto/nota va centrado en el espacio bajo el encabezado.
             int top = heading.Bottom + Gap;
             int y = top + Math.Max(0, (ClientSize.Height - Pad - top - block) / 2);
+            glyph.SetBounds(Pad, y, width, glyphHeight);
+            if (glyph.Visible)
+                y += glyphHeight + Gap;
             value.SetBounds(Pad, y, width, valueHeight);
             verdict.SetBounds(Pad + (width - chipWidth) / 2, value.Bottom + Gap, chipWidth, chipHeight);
             note.SetBounds(Pad, verdict.Bottom + Gap, width, noteHeight);

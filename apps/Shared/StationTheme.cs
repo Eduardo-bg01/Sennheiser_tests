@@ -1,4 +1,4 @@
-using System.Drawing;
+﻿using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 
@@ -24,7 +24,6 @@ internal static class StationTheme
     public static readonly Color PendingMuted = ColorTranslator.FromHtml("#FFF8E0");
     public static readonly Color TextPrimary = ColorTranslator.FromHtml("#1A2640");
     public static readonly Color TextMuted = ColorTranslator.FromHtml("#5A6F90");
-    public static readonly Color Disabled = ColorTranslator.FromHtml("#C9D3E3");
     public static readonly Color Selected = ColorTranslator.FromHtml("#D0EAF5");
 
     public const string FontFamily = "Segoe UI";
@@ -62,20 +61,31 @@ internal static class StationTheme
         button.FlatAppearance.BorderColor = Border;
         button.FlatAppearance.MouseOverBackColor = kind == ButtonKind.Secondary ? AccentMuted : ControlPaint.Dark(back, 0.08f);
         button.FlatAppearance.MouseDownBackColor = kind == ButtonKind.Secondary ? Border : ControlPaint.Dark(back, 0.18f);
-        EnabledBack.AddOrUpdate(button, new StrongBox<Color>(back));
+        EnabledLook.AddOrUpdate(button, new ButtonLook(back, button.ForeColor, button.FlatAppearance.BorderSize));
         button.EnabledChanged -= KeepDisabledReadable;
         button.EnabledChanged += KeepDisabledReadable;
         KeepDisabledReadable(button, System.EventArgs.Empty);
     }
 
-    // Color "habilitado" de cada boton, sin usar Tag (algunas apps ya lo usan).
-    private static readonly ConditionalWeakTable<Button, StrongBox<Color>> EnabledBack = new ConditionalWeakTable<Button, StrongBox<Color>>();
+    // Aspecto "habilitado" de cada boton, sin usar Tag (algunas apps ya lo usan).
+    private sealed class ButtonLook
+    {
+        public readonly Color Back, Fore;
+        public readonly int Border;
+        public ButtonLook(Color back, Color fore, int border) { Back = back; Fore = fore; Border = border; }
+    }
 
+    private static readonly ConditionalWeakTable<Button, ButtonLook> EnabledLook = new ConditionalWeakTable<Button, ButtonLook>();
+
+    // Deshabilitado = palido con borde y texto apagado: no debe parecer un boton activo.
     private static void KeepDisabledReadable(object sender, System.EventArgs e)
     {
         var button = (Button)sender;
-        if (EnabledBack.TryGetValue(button, out var back))
-            button.BackColor = button.Enabled ? back.Value : Disabled;
+        if (!EnabledLook.TryGetValue(button, out var look))
+            return;
+        button.BackColor = button.Enabled ? look.Back : AccentMuted;
+        button.ForeColor = button.Enabled ? look.Fore : TextMuted;
+        button.FlatAppearance.BorderSize = button.Enabled ? look.Border : 1;
     }
 
     // Encabezado comun: franja de acento, titulo y linea inferior. Se agrega al formulario
