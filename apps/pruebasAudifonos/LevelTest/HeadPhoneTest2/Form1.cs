@@ -39,6 +39,14 @@ namespace HeadPhoneTest2
         private int seconds = 5;
         private int seconds2;
         private static readonly TimeSpan SweepLeadIn = TimeSpan.FromSeconds(5);
+
+        // Depuracion: cada medicion deja su rastro en este archivo (junto a results.json).
+        private const string DebugLogFile = "leveltest_debug.log";
+        // Si el fin de la reproduccion no llega, se analiza igual tras estos segundos extra.
+        private const int WatchdogSeconds = 8;
+        private const int PythonTimeoutMs = 120_000;
+        private bool analysisStarted;
+        private bool measured;
         private int currentTimer = 1;
 
         WaveOutEvent outputDevice = new WaveOutEvent();
@@ -201,12 +209,16 @@ namespace HeadPhoneTest2
 
                 btnNext.Enabled = false;
                 btnCancel.Enabled = false;
-
-                EnsureTimer();
-                timer.Start();
+                analysisStarted = false;
+                measured = false;
 
                 string outputName = (string)comboBoxOut.SelectedItem;
-                if (!SetDeviceVolume(levelVolume, outputName))
+                Log("──── Nueva medición ────");
+                Log($"Modelo: {Environment.GetEnvironmentVariable("DEVICE_NAME")} · HD/IE: {hideVolume} · OBA: {IgnoreClipping}");
+                Log($"Entrada [{inputIndex}]: {comboBoxIn.SelectedItem} · Salida [{outputIndex}]: {outputName}");
+                bool volumeSet = SetDeviceVolume(levelVolume, outputName);
+                Log($"Volumen {levelVolume}%: {(volumeSet ? "ajustado" : "NO se pudo ajustar")}");
+                if (!volumeSet)
                 {
                     MessageBox.Show(this,
                         $"No se pudo ajustar el volumen de \"{outputName}\".\r\n\r\n" +
@@ -214,12 +226,19 @@ namespace HeadPhoneTest2
                         "Volumen", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
 
-                currentTimer = 2;
-
-                outputDevice.PlaybackStopped -= stopActions;
-                outputDevice.PlaybackStopped += stopActions;
-                playAudio("audioSweep");
+                string? playError = playAudio("audioSweep");
+                if (playError != null)
+                {
+                    DiscardAndRepeat("No se pudo reproducir el barrido en la salida seleccionada.\r\n" + playError, "Error de audio");
+                    return;
+                }
                 startRecording();
+                Log("Grabando recorded.wav");
+
+                // El conteo arranca cuando ya suena el barrido y seconds2 tiene su duracion.
+                currentTimer = 2;
+                EnsureTimer();
+                timer.Start();
                 content2.Visible = false;
                 content3.Visible = false;
                 content4.Visible = false;
@@ -269,8 +288,16 @@ namespace HeadPhoneTest2
                 if (seconds2 <= 0)
                 {
                     // Fin del audio: stopActions analiza y muestra los resultados.
-                    timer.Stop();
                     lblPlay.Text = "Analizando la grabación…";
+                    btnCancel.Enabled = true;
+                }
+                if (seconds2 <= -WatchdogSeconds && !analysisStarted)
+                {
+                    // El fin de la reproduccion nunca llego: se analiza lo grabado de todos modos.
+                    Log($"El fin de la reproducción no llegó {WatchdogSeconds} s después del conteo: se analiza igual");
+                    timer.Stop();
+                    try { outputDevice.Stop(); } catch { }
+                    stopActions(this, new StoppedEventArgs());
                 }
             }
         }
@@ -330,7 +357,8 @@ namespace HeadPhoneTest2
             writer = null;
         }
 
-        void playAudio(string audioTitle)
+        // null = suena; si no, el error (queda en el log).
+        string? playAudio(string audioTitle)
         {
             try
             {
@@ -353,30 +381,22 @@ namespace HeadPhoneTest2
                 if (audioTitle.StartsWith("audioSweep", StringComparison.OrdinalIgnoreCase) && audioFile.TotalTime > SweepLeadIn)
                     audioFile.CurrentTime = SweepLeadIn;
                 seconds2 = (int)Math.Ceiling((audioFile.TotalTime - audioFile.CurrentTime).TotalSeconds) + 1;
+                Log($"Audio {audioPath}: dura {audioFile.TotalTime.TotalSeconds:0.0} s, inicia en {audioFile.CurrentTime.TotalSeconds:0.0} s, conteo {seconds2} s");
 
                 outputDevice.Volume = 1.0f;
                 outputDevice.Init(audioFile);
                 outputDevice.Play();
+                return null;
             }
-            catch (System.DllNotFoundException)
+            catch (System.DllNotFoundException ex)
             {
-                MessageBox.Show(
-                    "Error: Windows Media Foundation not found.\n\n" +
-                    "This system is missing required audio libraries.\n" +
-                    "Please install Windows Media Feature Pack:\n" +
-                    "https://support.microsoft.com/en-us/help/14019/windows-media-feature-pack\n\n" +
-                    "Or install the desktop Media Feature Pack for your Windows version.",
-                    "Audio Library Missing",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Error);
+                Log("ERROR reproducción: " + ex);
+                return "Falta Windows Media Foundation (instale el Media Feature Pack).";
             }
             catch (Exception ex)
             {
-                MessageBox.Show(
-                    $"Error playing audio:\n{ex.Message}",
-                    "Playback Error",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Error);
+                Log("ERROR reproducción: " + ex);
+                return ex.Message;
             }
         }
 
@@ -431,6 +451,13 @@ namespace HeadPhoneTest2
 
         void stopActions(object sender, StoppedEventArgs e)
         {
+            // Una sola vez por medicion: el vigilante del temporizador y PlaybackStopped
+            // pueden llegar los dos.
+            if (analysisStarted)
+                return;
+            analysisStarted = true;
+            this.Invoke(() => timer?.Stop());
+            Log(e?.Exception == null ? "Fin de la reproducción" : "Reproducción detenida con ERROR: " + e.Exception);
             stopRecording();
 
             try
@@ -438,16 +465,20 @@ namespace HeadPhoneTest2
                 // Un results.json de una medicion anterior ("Repetir pruebas") no debe
                 // leerse como esta si db_chart.py falla.
                 File.Delete("results.json");
-                string scriptOutput = RunPythonScript("recorded.wav");
+                var wav = new FileInfo("recorded.wav");
+                Log($"recorded.wav: {(wav.Exists ? wav.Length + " bytes" : "NO existe")}");
+                RunPythonScript("recorded.wav");
 
                 EvaluateResults("results.json");
+                measured = true;
+                Log("Medición: " + MeasurementText());
 
                 // Sin señal en un canal es falla del banco, no del audífono: se descarta
                 // la medición y el operador debe corregir y repetir.
                 string dead = DeadChannels(level_left, level_right);
                 if (dead != null)
                 {
-                    DiscardAndRepeat(NoSignalMessage(dead), "Sin señal del E.A.R.S.", MessageBoxIcon.Error);
+                    DiscardAndRepeat(NoSignalMessage(dead), "Sin señal del E.A.R.S.");
                     return;
                 }
 
@@ -461,7 +492,7 @@ namespace HeadPhoneTest2
                     DiscardAndRepeat(lowered
                         ? $"La señal saturó el E.A.R.S. (pico {Math.Round(peak, 2)} dBFS).\r\nSe bajó el volumen a {levelVolume}%."
                         : $"La señal sigue saturando el E.A.R.S. con el volumen al {levelVolume}%.\r\nRevise la ganancia del E.A.R.S. y avise al supervisor.",
-                        "Señal saturada", MessageBoxIcon.Warning);
+                        "Señal saturada");
                     return;
                 }
 
@@ -484,7 +515,7 @@ namespace HeadPhoneTest2
                     {
                         DiscardAndRepeat("No se detectó el audio del audífono en el E.A.R.S." + why + "\r\n" +
                             "Revise que esté bien colocado y conectado a la salida seleccionada.",
-                            "Sin audio", MessageBoxIcon.Warning);
+                            "Sin audio");
                         return;
                     }
                 }
@@ -493,32 +524,66 @@ namespace HeadPhoneTest2
                     noSignalStrikes = 0;
                 }
 
+                Log($"Resultado: balance {(level_diff < BalanceLimitDb ? "PASS" : "FAIL")} (límite {BalanceLimitDb} dB), " +
+                    $"clipping {(IgnoreClipping ? "N/A (OBA)" : peak < ClipPeakDbfs ? "PASS" : "FAIL")}");
                 this.Invoke(() =>
                 {
-                    timer?.Stop();
-                    resultsView.ShowResults(BalanceCard(), hideVolume ? null : VolumeCard(), ClippingCard(), NoSignalWarning());
-                    content5.Visible = false;
-                    content6.Visible = true;
+                    ShowResultsScreen(NoSignalWarning());
                     // Siguiente se habilita con los resultados en pantalla, no con el temporizador.
                     activateButtons();
                 });
             }
             catch (Exception ex)
             {
-                DiscardAndRepeat("Error al analizar la grabación: " + ex.Message, "Error de prueba", MessageBoxIcon.Error);
+                Log("ERROR al analizar: " + ex);
+                DiscardAndRepeat("Error al analizar la grabación: " + ex.Message, "Error de prueba");
             }
         }
 
-        // Medición que no sirve para juzgar la unidad: no queda results.json y se repite.
-        private void DiscardAndRepeat(string message, string title, MessageBoxIcon icon)
+        // Medición que no sirve para juzgar la unidad: no queda results.json. La pantalla
+        // muestra lo medido (si hubo) y el motivo; Siguiente sigue bloqueado hasta repetir.
+        private void DiscardAndRepeat(string message, string title)
         {
             try { File.Delete("results.json"); } catch { }
+            Log($"Medición NO evaluada ({title}): {message.Replace("\r\n", " | ")}");
             this.Invoke(() =>
             {
-                MessageBox.Show(this, message + "\r\n\r\nLa unidad NO fue evaluada. Corrija y repita la medición.",
-                    title, MessageBoxButtons.OK, icon);
-                Reset();
+                timer?.Stop();
+                ShowResultsScreen($"{title}: la unidad NO fue evaluada.\r\n{message}\r\nCorrija y presione \"Repetir prueba\".");
+                btnNext.Enabled = false;
+                btnCancel.Enabled = true;
             });
+        }
+
+        private void ShowResultsScreen(string? warning)
+        {
+            resultsView.ShowResults(
+                measured ? BalanceCard() : null,
+                measured && !hideVolume ? VolumeCard() : null,
+                measured ? ClippingCard() : null,
+                warning,
+                (measured ? MeasurementText() : "Sin medición.") +
+                $"\r\nModelo: {Environment.GetEnvironmentVariable("DEVICE_NAME")} · límite balance {BalanceLimitDb} dB · " +
+                $"volumen {levelVolume}% · OBA: {(IgnoreClipping ? "sí" : "no")} · Log: {Path.GetFullPath(DebugLogFile)}");
+            content5.Visible = false;
+            content6.Visible = true;
+        }
+
+        private string MeasurementText() =>
+            $"I {level_left:0.00} dBFS (pico {peak_left:0.00}) · D {level_right:0.00} dBFS (pico {peak_right:0.00}) · " +
+            $"diferencia {level_diff:0.00} dB · señal: {(signal_present == true ? "sí" : "no")}" +
+            (string.IsNullOrWhiteSpace(signal_reason) ? "" : $" ({signal_reason})");
+
+        private static void Log(string message)
+        {
+            try
+            {
+                var file = new FileInfo(DebugLogFile);
+                if (file.Exists && file.Length > 2_000_000)
+                    File.Move(DebugLogFile, DebugLogFile + ".old", true);
+                File.AppendAllText(DebugLogFile, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}  {message}{Environment.NewLine}");
+            }
+            catch { }
         }
 
         // Tarjetas de resultados. Las reglas son las de getFinalResults.py; ResultsView solo las muestra.
@@ -578,26 +643,37 @@ namespace HeadPhoneTest2
             if (File.Exists(baselinePath))
                 args += $" --baseline \"{baselinePath}\"";
 
-            ProcessStartInfo psi = new ProcessStartInfo();
-            psi.FileName = "python";
-            psi.Arguments = $"\"{scriptPath}\" {args}";
-            psi.RedirectStandardOutput = true;
-            psi.UseShellExecute = false;
-            psi.CreateNoWindow = true;
-
-            StringBuilder output = new StringBuilder();
-
-            using (Process process = Process.Start(psi))
+            ProcessStartInfo psi = new ProcessStartInfo
             {
-                while (!process.StandardOutput.EndOfStream)
-                {
-                    string line = process.StandardOutput.ReadLine();
-                    output.AppendLine(line);
-                }
-                process.WaitForExit();
-            }
+                FileName = "python",
+                Arguments = $"\"{scriptPath}\" {args}",
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            Log("python " + psi.Arguments);
 
-            return output.ToString();
+            using Process process = Process.Start(psi) ?? throw new InvalidOperationException("No se pudo iniciar python.");
+            // Los dos flujos a la vez: leer solo uno puede trabar el proceso si el otro se llena.
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(PythonTimeoutMs))
+            {
+                try { process.Kill(true); } catch { }
+                throw new TimeoutException($"db_chart.py no terminó en {PythonTimeoutMs / 1000} s.");
+            }
+            process.WaitForExit();
+            string output = stdout.Result, error = stderr.Result;
+            Log($"db_chart.py terminó con código {process.ExitCode}");
+            if (output.Length > 0) Log("stdout:\r\n" + output.TrimEnd());
+            if (error.Length > 0) Log("stderr:\r\n" + error.TrimEnd());
+            if (process.ExitCode != 0)
+            {
+                string last = error.TrimEnd().Split('\n').LastOrDefault()?.Trim() ?? "";
+                throw new InvalidOperationException($"db_chart.py falló (código {process.ExitCode}). {last}");
+            }
+            return output;
         }
 
         internal static string ResolvePythonScriptPath(string scriptName)
@@ -657,6 +733,8 @@ namespace HeadPhoneTest2
             currentTimer = 1;
             seconds = 5;
             timer?.Stop();
+            analysisStarted = false;
+            measured = false;
 
             // detener audio y grabación por seguridad
             stopAudio();

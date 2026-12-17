@@ -36,6 +36,15 @@ namespace HeadPhoneTest2
             RowCount = 1,
             Padding = new Padding(0, 12, 0, 12),
         };
+        // Valores crudos y ruta del log: para depurar desde una foto de la pantalla.
+        private readonly Label details = new()
+        {
+            Dock = DockStyle.Bottom,
+            Font = StationTheme.Caption,
+            ForeColor = StationTheme.TextMuted,
+            Padding = new Padding(4, 8, 4, 0),
+            TextAlign = ContentAlignment.TopLeft,
+        };
         private readonly Panel repeatRow = new() { Dock = DockStyle.Bottom, Height = 88 };
         private readonly Button repeat = new() { Text = "Repetir prueba", Size = new Size(280, StationTheme.ButtonHeight) };
 
@@ -54,39 +63,44 @@ namespace HeadPhoneTest2
 
             // Dock: el ultimo agregado se acomoda primero (titulo arriba de todo).
             Controls.Add(cards);
+            Controls.Add(details);
             Controls.Add(repeatRow);
             Controls.Add(warning);
             Controls.Add(title);
-            Resize += (_, _) => FitWarning();
+            Resize += (_, _) => { FitWarning(); FitDetails(); };
         }
 
-        // volumeCard null: modelo HD/IE, sin tarjeta de volumen. warningText null: sin aviso.
-        public void ShowResults(CardData balanceCard, CardData? volumeCard, CardData clippingCard, string? warningText)
+        // Una tarjeta null no se muestra (volumen en HD/IE; todas si no hubo medicion).
+        // warningText null: sin aviso. detailsText: valores crudos para depurar.
+        public void ShowResults(CardData? balanceCard, CardData? volumeCard, CardData? clippingCard,
+            string? warningText, string detailsText)
         {
-            balance.Set(balanceCard);
-            clipping.Set(clippingCard);
-            if (volumeCard != null)
-                volume.Set(volumeCard);
-
-            var shown = volumeCard != null
-                ? new[] { balance, volume, clipping }
-                : new[] { balance, clipping };
+            var shown = new List<ResultCard>();
+            foreach (var (card, data) in new[] { (balance, balanceCard), (volume, volumeCard), (clipping, clippingCard) })
+            {
+                if (data == null)
+                    continue;
+                card.Set(data);
+                shown.Add(card);
+            }
             cards.SuspendLayout();
             cards.Controls.Clear();
             cards.ColumnStyles.Clear();
-            cards.ColumnCount = shown.Length;
-            for (int i = 0; i < shown.Length; i++)
+            cards.ColumnCount = Math.Max(1, shown.Count);
+            for (int i = 0; i < shown.Count; i++)
             {
-                cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / shown.Length));
+                cards.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / shown.Count));
                 shown[i].Dock = DockStyle.Fill;
-                shown[i].Margin = new Padding(i == 0 ? 0 : 8, 0, i == shown.Length - 1 ? 0 : 8, 0);
+                shown[i].Margin = new Padding(i == 0 ? 0 : 8, 0, i == shown.Count - 1 ? 0 : 8, 0);
                 cards.Controls.Add(shown[i], i, 0);
             }
             cards.ResumeLayout(true);
 
             warning.Text = warningText ?? "";
             warning.Visible = warningText != null;
+            details.Text = detailsText;
             FitWarning();
+            FitDetails();
             CenterRepeat();
         }
 
@@ -97,6 +111,14 @@ namespace HeadPhoneTest2
             int width = Math.Max(100, warning.Width - warning.Padding.Horizontal);
             Size text = TextRenderer.MeasureText(warning.Text, warning.Font, new Size(width, int.MaxValue), TextFormatFlags.WordBreak);
             warning.Height = text.Height + warning.Padding.Vertical + 4;
+        }
+
+        private void FitDetails()
+        {
+            int width = Math.Max(100, Width - details.Padding.Horizontal);
+            Size text = TextRenderer.MeasureText(details.Text.Length == 0 ? " " : details.Text, details.Font,
+                new Size(width, int.MaxValue), TextFormatFlags.WordBreak);
+            details.Height = text.Height + details.Padding.Vertical + 4;
         }
 
         private void CenterRepeat()

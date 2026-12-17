@@ -335,7 +335,7 @@ def test_leveltest_bench_problems_record_no_verdict(_):
     """Dead E.A.R.S., clipping and room noise are bench problems: results.json is discarded."""
     src = LEVELTEST.read_text(encoding="utf-8-sig")
     flow = cs_method(src, "void stopActions(")
-    show = flow.index("resultsView.ShowResults(")
+    show = flow.index("ShowResultsScreen(NoSignalWarning())")
     for guard in ("DeadChannels(level_left, level_right)", "peak >= ClipPeakDbfs", "signal_present != true"):
         at = flow.index(guard)
         assert at < show and "DiscardAndRepeat(" in flow[at:show], guard
@@ -343,7 +343,9 @@ def test_leveltest_bench_problems_record_no_verdict(_):
     assert "noSignalStrikes >= 2" in flow and "MessageBoxButtons.YesNo" in flow
     assert "DiscardAndRepeat(" in flow[flow.index("catch (Exception ex)"):]
     discard = cs_method(src, "private void DiscardAndRepeat(")
-    assert 'File.Delete("results.json")' in discard and "Reset();" in discard
+    # No verdict file, but the operator still sees what was measured and why; Next stays locked.
+    assert 'File.Delete("results.json")' in discard and "ShowResultsScreen(" in discard
+    assert "btnNext.Enabled = false;" in discard and "activateButtons" not in discard
 
 
 def test_audiotest_volume_goes_to_the_chosen_output(_):
@@ -642,13 +644,30 @@ def test_microtest_defaults_to_the_voice_track(_):
 def test_leveltest_takes_about_30_seconds_and_unlocks_next_with_the_results(_):
     """The sweep skips its 5 s silent lead-in; Next waits for the results, not for a timer."""
     src = LEVELTEST.read_text(encoding="utf-8-sig")
-    play = cs_method(src, "void playAudio(")
+    play = cs_method(src, " playAudio(string audioTitle)")
     assert "audioFile.CurrentTime = SweepLeadIn;" in play
     assert "TimeSpan.FromSeconds(5)" in src
     assert "seconds2 = (int)Math.Ceiling((audioFile.TotalTime - audioFile.CurrentTime)" in play
     assert "activateButtons();" not in cs_method(src, "private void Timer_Tick(")
     flow = cs_method(src, "void stopActions(")
-    assert flow.index("resultsView.ShowResults(") < flow.index("activateButtons();")
+    assert flow.index("ShowResultsScreen(") < flow.index("activateButtons();")
+
+
+def test_leveltest_never_hangs_and_always_shows_what_happened(_):
+    """Every run ends on the results screen with the numbers or the error, and leaves a log."""
+    src = LEVELTEST.read_text(encoding="utf-8-sig")
+    # Audio that cannot play is reported, instead of waiting forever for its end.
+    nxt = cs_method(src, "private void btnNext_Click(")
+    assert "if (playError != null)" in nxt and "DiscardAndRepeat(" in nxt
+    assert nxt.index("playAudio(") < nxt.index("timer.Start();"), "countdown starts after the sweep is playing"
+    # The end of playback is not trusted blindly: the timer analyses anyway, only once.
+    tick = cs_method(src, "private void Timer_Tick(")
+    assert "WatchdogSeconds" in tick and "stopActions(" in tick and "btnCancel.Enabled = true;" in tick
+    assert "if (analysisStarted)" in cs_method(src, "void stopActions(")
+    # Python errors and hangs surface with their stderr.
+    py = cs_method(src, "private string RunPythonScript(")
+    assert "RedirectStandardError = true" in py and "WaitForExit(PythonTimeoutMs)" in py and "process.ExitCode != 0" in py
+    assert 'DebugLogFile = "leveltest_debug.log"' in src and "Log(" in cs_method(src, "private void DiscardAndRepeat(")
 
 def test_golden_calibration_on_demand(_):
     """calibracionGolden.bat runs the same calibration and reports the release like run.bat."""
